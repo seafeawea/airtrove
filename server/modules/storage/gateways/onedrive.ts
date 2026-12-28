@@ -156,8 +156,21 @@ export function createOneDriveStorageGateway(
         'OneDrive get item',
       )
       const url = payload['@microsoft.graph.downloadUrl']
-      if (!url) throw new OneDriveStorageError('OneDrive item response did not include a download URL.')
-      return url
+      if (url) return url
+
+      // Graph may omit the download annotation. Read the redirect without forwarding the bearer token.
+      const response = await fetchImpl(`${drive}/root:/${encodeGraphItemPath(input.objectKey)}:/content`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        redirect: 'manual',
+      })
+      const location = response.headers.get('Location')
+      await response.body?.cancel()
+      if (response.status === 302 && location && URL.canParse(location)) {
+        const target = new URL(location)
+        if (target.protocol === 'https:' && !target.username && !target.password) return target.href
+      }
+      throw new OneDriveStorageError(`OneDrive content did not return a download redirect (HTTP ${response.status}).`)
     },
 
     async startChanges(config, root) {
