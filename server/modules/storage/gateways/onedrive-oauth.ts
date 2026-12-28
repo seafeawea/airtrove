@@ -2,7 +2,7 @@ import { type OneDriveOAuth, OneDriveOAuthError } from '../ports'
 
 const DEFAULT_TENANT_ID = 'common'
 const DEFAULT_GRAPH_ENDPOINT = 'https://graph.microsoft.com'
-const SCOPE = 'https://graph.microsoft.com/Files.ReadWrite offline_access'
+const SCOPE = 'https://graph.microsoft.com/Files.ReadWrite https://graph.microsoft.com/User.Read offline_access'
 const ACCOUNT_PATH = '/v1.0/me?$select=mail,userPrincipalName'
 
 export function createOneDriveOAuth(
