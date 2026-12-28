@@ -305,3 +305,24 @@ describe('OpenSubtitles', () => {
     expect(signIns).toBe(2)
   })
 })
+
+it('falls back to both movie titles and rejects other years and sequels', async () => {
+  const fetch = stubFetch((url) => {
+    const q = new URL(url).searchParams.get('q')
+    const subs =
+      q === 'Toy Story 5' || q === '玩具总动员5'
+        ? ['Toy Story 5 2026', 'Toy Story 5 2021', 'Toy Story 50', '玩具总动员5 (2026)'].map((videoname, id) => ({
+            id: id + 1,
+            videoname,
+            lang: { desc: '简 双语' },
+          }))
+        : []
+    return Response.json({ status: 0, sub: { subs } })
+  })
+  const results = await createSubtitleProviders().assrt.search(
+    { apiKey: 'test' },
+    { ...movie, originalTitle: 'Toy Story 5', title: '玩具总动员5', year: 2026, fileName: 'other.mp4' },
+  )
+  expect(results.map((r) => r.ref)).toEqual(['1', '4'])
+  expect(fetch).toHaveBeenCalledTimes(4)
+})
