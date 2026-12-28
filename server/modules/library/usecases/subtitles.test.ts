@@ -541,3 +541,17 @@ describe('subtitle settings', () => {
     )
   })
 })
+
+it('keeps trying Assrt after two unusable files but stops at quota', async () => {
+  const candidates = ['1', '2', '3'].map((ref) => candidate({ ref }))
+  const { deps, provider, fetched } = await setup({ candidates })
+  provider.download
+    .mockRejectedValueOnce(new Error('unsupported archive'))
+    .mockRejectedValueOnce(new Error('missing file'))
+  await searchSubtitles(deps, SECRET, NOW)
+  expect(fetched[0].sourceRef).toBe('3')
+  const limited = await setup({ candidates })
+  limited.provider.download.mockRejectedValueOnce(new SubtitleQuotaError('quota', '2026-12-03T08:00:00.000Z'))
+  await searchSubtitles(limited.deps, SECRET, NOW)
+  expect(limited.provider.download).toHaveBeenCalledTimes(1)
+})
