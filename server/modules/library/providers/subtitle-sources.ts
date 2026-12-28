@@ -111,7 +111,26 @@ function assrtQueries(query: SubtitleQuery): Array<Record<string, string>> {
     const q = query.kind === 'episode' && tag ? `${name} ${tag}` : [name, query.year].filter(Boolean).join(' ')
     if (q.length >= 3 && q !== stem) queries.push({ q, cnt: '15' })
   }
+  if (query.kind === 'movie') {
+    for (const title of [name, query.title]) {
+      const q = title?.trim()
+      if (q && q.length >= 2 && !queries.some((p) => p.q === q)) queries.push({ q, cnt: '15' })
+    }
+  }
   return queries
+}
+
+function matchesMovie(sub: AssrtSub, query: SubtitleQuery, title: string): boolean {
+  const normalize = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  const text = [sub.native_name, sub.videoname].filter(Boolean).join(' ')
+  const years = text.match(/\b(?:19|20)\d{2}\b/g)
+  if (query.year && years && !years.includes(String(query.year))) return false
+  const key = normalize(title)
+  const label = normalize(text)
+  const start = label.indexOf(key)
+  if (!key || start < 0 || /合集|collection|complete pack/i.test(text)) return false
+  const tail = label.slice(start + key.length)
+  return !/^\d/.test(tail) || /^(?:19\d\d|20\d\d|1080p|720p|2160p|4k)/.test(tail)
 }
 
 const LANGUAGE_FILE_HINTS: Record<SubtitleLanguage, RegExp> = {
@@ -129,7 +148,7 @@ export function pickAssrtFile(
     .filter((file) => !candidate.episodeTag || mentionsEpisode(file.f, candidate.episodeTag))
   const score = (name: string) =>
     (LANGUAGE_FILE_HINTS[candidate.language].test(name) ? 4 : 0) +
-    (candidate.bilingual && /双语|chs[&+._-]?eng|简英|繁英/i.test(name) ? 2 : 0) +
+    (candidate.bilingual && /双语|(?:chs|zh|简体?)[&+._-]?(?:eng?|英)|简英|繁英|bilingual/i.test(name) ? 3 : 0) +
     (subtitleFormatOf(name) === 'ass' ? 1 : 0)
   const best = [...usable].sort((a, b) => score(b.f) - score(a.f))[0]
   return best ? { url: best.url, name: best.f } : null
@@ -142,9 +161,15 @@ const assrtProvider: SubtitleProvider = {
 
   async search(credentials, query) {
     const tag = query.kind === 'episode' ? episodeTagOf(query.seasonNumber, query.episodeNumber) : null
+    const found = new Map<string, SubtitleCandidate>()
     for (const params of assrtQueries(query)) {
       const subs = await assrt(credentials.apiKey, 'sub/search', params)
+      const broad =
+        query.kind === 'movie' &&
+        !params.no_muxer &&
+        [query.originalTitle?.trim(), query.title?.trim()].includes(params.q)
       const candidates = subs.flatMap((sub): SubtitleCandidate[] => {
+        if (broad && !matchesMovie(sub, query, params.q)) return []
         const language = sub.id ? assrtLanguage(sub) : null
         if (!language || !sub.id) return []
         const names = `${sub.videoname ?? ''} ${sub.native_name ?? ''}`
@@ -162,9 +187,20 @@ const assrtProvider: SubtitleProvider = {
           },
         ]
       })
-      if (candidates.length) return candidates
+      for (const candidate of candidates) found.set(candidate.ref, candidate)
+      console.info(
+        JSON.stringify({
+          event: 'subtitles.assrt.search',
+          tmdbId: query.tmdbId,
+          mode: params.no_muxer ? 'file' : broad ? 'title' : 'qualified',
+          results: subs.length,
+          usable: candidates.length,
+        }),
+      )
+      if (query.kind === 'episode' && found.size) break
+      if (found.size >= 3 && [...found.values()].some((c) => c.bilingual && c.language === 'zh-Hans')) break
     }
-    return []
+    return [...found.values()]
   },
 
   async download(credentials, candidate) {
