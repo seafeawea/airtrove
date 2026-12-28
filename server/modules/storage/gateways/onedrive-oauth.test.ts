@@ -53,7 +53,7 @@ describe('OneDrive OAuth client', () => {
       response_type: 'code',
       redirect_uri: REDIRECT_URI,
       response_mode: 'query',
-      scope: 'https://graph.microsoft.com/Files.ReadWrite offline_access',
+      scope: 'https://graph.microsoft.com/Files.ReadWrite https://graph.microsoft.com/User.Read offline_access',
       state: 'state-1',
       code_challenge: 'challenge-1',
       code_challenge_method: 'S256',
@@ -80,7 +80,7 @@ describe('OneDrive OAuth client', () => {
       code: 'code-1',
       redirect_uri: REDIRECT_URI,
       code_verifier: 'verifier-1',
-      scope: 'https://graph.microsoft.com/Files.ReadWrite offline_access',
+      scope: 'https://graph.microsoft.com/Files.ReadWrite https://graph.microsoft.com/User.Read offline_access',
     })
     expect(calls[1]).toEqual({
       url: ACCOUNT_URL,
