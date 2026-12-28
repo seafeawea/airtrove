@@ -34,6 +34,7 @@ import { canConvertToWebVtt } from '../domain/subtitles'
 import {
   type FetchedSubtitleRecord,
   type SubtitleCandidate,
+  SubtitleCredentialsRejectedError,
   type SubtitleQuery,
   SubtitleQuotaError,
   type SubtitleSearchState,
@@ -328,7 +329,16 @@ async function searchVideo(context: RunContext, target: SubtitleSearchTarget): P
   let english = await englishSubtitle(context, target, fetched, fresh)
 
   const reference = await timingReference(context, target, stored, english)
-  for (const candidate of rankChineseCandidates(fresh, preferences, file.fileName).slice(0, 2)) {
+  const ranked = rankChineseCandidates(fresh, preferences, file.fileName)
+  console.info(
+    JSON.stringify({
+      event: 'subtitles.ranked',
+      tmdbId: file.tmdbId,
+      total: candidates.length,
+      chinese: ranked.length,
+    }),
+  )
+  for (const candidate of ranked.slice(0, 5)) {
     const subtitle = await downloadCandidate(context, candidate)
     if (!subtitle) continue
     const record = fitted(context, target, subtitle, reference, candidate)
@@ -374,14 +384,37 @@ async function searchSources(context: RunContext, query: SubtitleQuery): Promise
   return found
 }
 
-async function askSource<T>(context: RunContext, id: SubtitleSourceId, run: () => Promise<T>): Promise<T | null> {
+async function askSource<T>(
+  context: RunContext,
+  id: SubtitleSourceId,
+  run: () => Promise<T>,
+  downloading = false,
+): Promise<T | null> {
   try {
     const result = await run()
     await context.deps.subtitleSettingsRepo.setSourceStatus(id, { status: 'ok', message: null, resetAt: null })
     return result
   } catch (error) {
-    context.resting.add(id)
     const quota = error instanceof SubtitleQuotaError
+    const rejected = error instanceof SubtitleCredentialsRejectedError
+    const retry = downloading && id === 'assrt' && !quota && !rejected
+    if (!retry) context.resting.add(id)
+    console.warn(
+      JSON.stringify({
+        event: 'subtitles.source.failed',
+        id,
+        downloading,
+        retry,
+        reason: quota
+          ? 'quota'
+          : rejected
+            ? 'credentials'
+            : error instanceof Error && error.message.includes('no SubRip')
+              ? 'format'
+              : 'upstream',
+        http: error instanceof Error ? error.message.match(/HTTP (\d{3})/)?.[1] : undefined,
+      }),
+    )
     await context.deps.subtitleSettingsRepo.setSourceStatus(id, {
       status: quota ? 'quota' : 'error',
       message: error instanceof Error ? error.message : String(error),
@@ -404,13 +437,17 @@ async function downloadCandidate(
 ): Promise<DownloadedSubtitle | null> {
   const source = context.sources.find((item) => item.id === candidate.source)
   if (!source || context.resting.has(source.id)) return null
-  const file = await askSource(context, source.id, () =>
-    context.deps.subtitleProviders[source.id].download(source.credentials, candidate),
+  const file = await askSource(
+    context,
+    source.id,
+    () => context.deps.subtitleProviders[source.id].download(source.credentials, candidate),
+    true,
   )
   const format = file ? subtitleFormatOf(file.fileName) : null
   if (!file || !format) return null
   const content = decodeSubtitleBytes(file.bytes)
   const cues = parseCues(content, format)
+  console.info(JSON.stringify({ event: 'subtitles.parsed', source: candidate.source, format, cues: cues.length }))
   return cues.length ? { candidate, format, content, cues } : null
 }
 
