@@ -60,7 +60,8 @@ const catalogQuerySchema = z
       .number()
       .int()
       .min(1900)
-      .max(new Date().getUTCFullYear() + 2)
+      // Workers can report 1970 during module initialization. Check the year at request time.
+      .refine((year) => year <= new Date().getUTCFullYear() + 2, 'Year exceeds the two-year preview window')
       .optional(),
     ratingGte: z.coerce.number().min(0).max(10).optional(),
   })
