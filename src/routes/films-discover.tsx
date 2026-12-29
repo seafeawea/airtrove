@@ -358,6 +358,7 @@ function DiscoverGrid({
   })
 
   if (loading) return <PosterGridSkeleton count={18} />
+  if (items.length === 0 && sources.some((source) => source.isError)) return <EmptyList>{t('searchFailed')}</EmptyList>
   if (items.length === 0) return <EmptyList>{t('filmsDiscoverNoMatch')}</EmptyList>
   return (
     <>
