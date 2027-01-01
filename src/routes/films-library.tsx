@@ -8,6 +8,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useSearchParams } from 'react-router'
 import { getTmdbLanguage } from '@/app/i18n'
+import { useAuth } from '@/app/providers/auth'
 import { CollectionCard } from '@/features/collections/collection-card'
 import {
   EmptyList,
@@ -21,6 +22,7 @@ import {
   PosterGridSkeleton,
   Segments,
 } from '@/features/title/films-chrome'
+import { LibraryFiles } from '@/features/title/library-files'
 import { useCollections } from '@/shared/lib/hooks/use-collection-queries'
 import { useLibraryTitles } from '@/shared/lib/hooks/use-media-queries'
 import { LoadMore } from '@/shared/ui/load-more'
@@ -152,8 +154,13 @@ export function FilmsLibraryPage() {
 }
 
 function LibraryTitlePoster({ title }: { title: LibraryTitle }) {
-  if (!title.media) return <MissingTitlePoster kind={title.kind} id={title.id} />
-  return <GridPoster item={title.media} />
+  const { isAdmin } = useAuth()
+  return (
+    <div className="relative min-w-0">
+      {title.media ? <GridPoster item={title.media} /> : <MissingTitlePoster kind={title.kind} id={title.id} />}
+      {isAdmin && <LibraryFiles title={title} />}
+    </div>
+  )
 }
 
 function pick<T extends string>(value: string | null, allowed: readonly T[], fallback: T): T {

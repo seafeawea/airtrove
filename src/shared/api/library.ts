@@ -5,6 +5,8 @@ import {
   type LibraryTitleKind,
   type LibraryTitleSort,
   type LibraryTitlesPage,
+  type MediaFile,
+  type MediaFileMediaType,
   type Paged,
   type RecentLibraryTitles,
 } from '@shared/types/library'
@@ -18,6 +20,19 @@ import type {
   MusicFavoriteTrackInput,
 } from '@shared/types/shelf'
 import { type ApiPage, apiEveryPage, apiPage, apiRequest, query } from './client'
+
+export function listTitleFiles(tmdbId: number, mediaType: MediaFileMediaType) {
+  const path = `/api/media-files${query({ tmdbId, mediaType })}`
+  return apiEveryPage((page) => apiPage<MediaFile>(path, page, 'Failed to load files.', 50))
+}
+
+export function removeTitleFile(id: string, storedObject: 'keep' | 'delete') {
+  return apiRequest<void>(
+    `/api/media-files/${encodeURIComponent(id)}${query({ storedObject })}`,
+    'Failed to remove file.',
+    { method: 'DELETE' },
+  )
+}
 
 export async function listLibrary(input: LibraryPageInput): Promise<LibraryMediaPage> {
   const response = await apiRequest<

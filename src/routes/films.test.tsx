@@ -47,6 +47,39 @@ function posterTitles(region: HTMLElement): string[] {
 }
 
 describe('Films & Series → Library', () => {
+  it('reviews all pages of a series and retries only the failed episode with the chosen storage policy', async () => {
+    const calls: string[] = []
+    server.use(
+      http.get('/api/library-titles', () =>
+        HttpResponse.json(paged({ items: [libraryTitle(media(42, 'Example', 'tv'))], genres: [] })),
+      ),
+      http.get('/api/media-files', ({ request }) => {
+        const params = new URL(request.url).searchParams
+        if (params.get('mediaType') !== 'series' || params.get('tmdbId') !== '42')
+          return new HttpResponse(null, { status: 400 })
+        const n = Number(params.get('page'))
+        return HttpResponse.json({
+          items: [{ id: `ep${n}`, fileName: `episode${n}.mkv`, seasonNumber: 1, episodeNumber: n, sizeBytes: 1024 }],
+          pagination: { page: n, totalPages: 2, pageSize: 1, totalItems: 2 },
+        })
+      }),
+      http.delete('/api/media-files/:id', ({ request, params }) => {
+        calls.push(`${params.id}:${new URL(request.url).searchParams.get('storedObject')}`)
+        return new HttpResponse(null, { status: calls.length === 2 ? 409 : 204 })
+      }),
+    )
+    renderApp('/films', { role: 'admin' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage files · Example' }))
+    fireEvent.click(await screen.findByLabelText('Select all'))
+    fireEvent.click(screen.getByText('Delete from library and storage'))
+    expect(calls).toEqual([])
+    fireEvent.click(screen.getByText('Confirm deletion'))
+    expect(await screen.findByText(/1 failed/)).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /episode2/ })).toBeChecked()
+    fireEvent.click(screen.getByText('Remove from library only'))
+    fireEvent.click(screen.getByText('Confirm removal'))
+    await waitFor(() => expect(calls).toEqual(['ep1:delete', 'ep2:delete', 'ep2:keep']))
+  })
   it('lists the drive and filters it by kind, keeping the choice in the address [spec: library/kind-filter]', async () => {
     const dune = media(693134, 'Dune: Part Two', 'movie', ['Science Fiction'])
     const shogun = media(126308, 'Shōgun', 'tv', ['Drama'])
@@ -70,6 +103,7 @@ describe('Films & Series → Library', () => {
 
     const grid = await screen.findByRole('region', { name: 'Library' })
     expect(posterTitles(grid)).toEqual(['Dune: Part Two', 'Shōgun', 'Frieren'])
+    expect(within(grid).queryByRole('button', { name: /Manage files/ })).toBeNull()
     expect(screen.getByText('3 titles')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Library', current: 'page' })).toHaveAttribute('href', '/films')
     expect(asked.at(-1)?.searchParams.get('orderBy')).toBe('addedAt desc')
