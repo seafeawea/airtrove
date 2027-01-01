@@ -659,6 +659,50 @@ describe('web player settings and devices', () => {
     await waitFor(() => expect(video.className).toContain('[&::cue]:text-transparent'))
   })
 
+  it('moves subtitles earlier or later without seeking and resets the offset for a new player', async () => {
+    subtitleCues.set('/api/subtitles/sub-zh/vtt', [
+      { id: '1', startTime: 4, endTime: 5, text: 'First line' },
+      { id: '2', startTime: 5, endTime: 6, text: 'Second line' },
+      { id: '3', startTime: 6, endTime: 7, text: 'Third line' },
+    ])
+    const tracks = [subtitle('sub-zh', 'zh', '简体中文', true)]
+    const { video, view } = await openFilm(tracks)
+    video.currentTime = 5
+    fireEvent(video, new Event('timeupdate'))
+    await screen.findByText('Second line')
+    act(() => video.pause())
+    fireEvent.click(screen.getByRole('button', { name: 'Audio and subtitles' }))
+    const controls = within(screen.getByRole('region', { name: 'Subtitle offset' }))
+    const adjust = (name: string) => fireEvent.click(controls.getByRole('button', { name }))
+    expect(controls.getByText('0 s')).toBeInTheDocument()
+    adjust('0.1 s later')
+    expect(controls.getByText('+0.1 s')).toBeInTheDocument()
+    expect(screen.getByText('First line')).toBeInTheDocument()
+    expect(video.paused).toBe(true)
+    adjust('0.1 s earlier')
+    expect(screen.getByText('Second line')).toBeInTheDocument()
+    adjust('1 s earlier')
+    expect(controls.getByText('-1 s')).toBeInTheDocument()
+    expect(screen.getByText('Third line')).toBeInTheDocument()
+    adjust('Reset')
+    expect(screen.getByText('Second line')).toBeInTheDocument()
+    expect(video.currentTime).toBe(5)
+    adjust('1 s later')
+    video.currentTime = 7
+    fireEvent(video, new Event('timeupdate'))
+    await screen.findByText('Third line')
+    const nativeCue = video.textTracks[0]?.cues?.[2]
+    fireEvent(video, new Event('webkitbeginfullscreen'))
+    expect(nativeCue).toMatchObject({ startTime: 7, endTime: 8 })
+    fireEvent(video, new Event('webkitendfullscreen'))
+    expect(nativeCue).toMatchObject({ startTime: 6, endTime: 7 })
+    expect(screen.getByText('Third line')).toBeInTheDocument()
+    view.unmount()
+    await openFilm(tracks)
+    fireEvent.click(await screen.findByRole('button', { name: 'Audio and subtitles' }))
+    expect(await screen.findByRole('region', { name: 'Subtitle offset' })).toHaveTextContent('0 s')
+  })
+
   it('answers taps the way phone players do [spec: playback/touch]', async () => {
     const { video } = await openFilm()
     const surface = screen.getByRole('group', { name: /player/i })

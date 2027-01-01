@@ -1,7 +1,15 @@
 import type { EmbeddedTrack, ExternalSubtitle } from '@shared/types/library'
 import type { PlaybackState } from '@shared/types/shelf'
 import { useQueryClient } from '@tanstack/react-query'
-import { Container, createPlayer, Gesture, type MediaTextTrack, SeekIndicator, useActiveTextCues } from '@videojs/react'
+import {
+  Container,
+  createPlayer,
+  Gesture,
+  type MediaTextTrack,
+  SeekIndicator,
+  useActiveTextCues,
+  useTextCues,
+} from '@videojs/react'
 import { I18nProvider } from '@videojs/react/i18n'
 import { Video, videoFeatures } from '@videojs/react/video'
 import {
@@ -157,7 +165,7 @@ async function probeStream(src: string): Promise<StreamProbe> {
     : 'failed'
 }
 
-const isSubtitleTrack = (track: MediaTextTrack) => track.kind === 'subtitles' || track.kind === 'captions'
+const isSubtitleTrack = (track: Pick<MediaTextTrack, 'kind'>) => track.kind === 'subtitles' || track.kind === 'captions'
 
 export function WebPlayer(props: WebPlayerProps) {
   const { i18n } = useTranslation()
@@ -230,6 +238,7 @@ function PlayerSurface({
   const pickedAudio = useRef(false)
   const [audioStream, setAudioStream] = useState(1)
   const [subtitleStream, setSubtitleStream] = useState(-1)
+  const [offsetTenths, setOffsetTenths] = useState(0)
   const embeddedQuery = useEmbeddedTracks(fileId && (mpv || panel === 'tracks') ? fileId : null)
   const embeddedTracks = useMemo(() => embeddedQuery.data ?? [], [embeddedQuery.data])
   const embeddedAudio = useMemo(() => embeddedTracks.filter((track) => track.kind === 'audio'), [embeddedTracks])
@@ -548,7 +557,46 @@ function PlayerSurface({
   const browserDrawsCues = inPictureInPicture || nativeFullscreen
   const showingFilter = useCallback((track: MediaTextTrack) => track.id === textTrack, [textTrack])
   const activeCues = useActiveTextCues(showingFilter)
-  const cueLines = textTrack === SUBTITLES_OFF ? [] : activeCues.map((cue) => cue.text.replace(/<[^>]+>/g, ''))
+  const cues = useTextCues(showingFilter)
+  const delay = offsetTenths / 10
+  const subtitleTime = time - delay
+  const visibleCues =
+    delay === 0 || browserDrawsCues
+      ? activeCues
+      : cues.filter((cue) => cue.startTime <= subtitleTime && subtitleTime < cue.endTime)
+  const cueLines = textTrack === SUBTITLES_OFF ? [] : visibleCues.map((cue) => cue.text.replace(/<[^>]+>/g, ''))
+
+  useEffect(() => {
+    if (!browserDrawsCues || !delay || textTrack === SUBTITLES_OFF) return
+    const video = videoRef.current
+    if (!video) return
+    const track = Array.from(video.textTracks).find(
+      (candidate) => candidate.mode === 'showing' && isSubtitleTrack(candidate),
+    )
+    if (!track) return
+    const original = new Map<TextTrackCue, [number, number]>()
+    const shift = () => {
+      if (!track.cues || track.cues.length === original.size) return
+      for (const cue of Array.from(track.cues)) {
+        if (original.has(cue)) continue
+        original.set(cue, [cue.startTime, cue.endTime])
+        cue.startTime += delay
+        cue.endTime += delay
+      }
+    }
+    shift()
+    video.addEventListener('load', shift, true)
+    track.addEventListener('cuechange', shift)
+    return () => {
+      video.removeEventListener('load', shift, true)
+      track.removeEventListener('cuechange', shift)
+      for (const [cue, [start, end]] of original) {
+        cue.startTime = start
+        cue.endTime = end
+      }
+      track.dispatchEvent(new Event('cuechange'))
+    }
+  }, [browserDrawsCues, delay, textTrack])
   const pictureInset = usePictureBottomInset(videoRef)
 
   useEffect(() => {
@@ -1045,6 +1093,8 @@ function PlayerSurface({
           audio={audioTracks}
           text={textTracks}
           selectedText={textTrack}
+          offsetTenths={offsetTenths}
+          onOffset={activeEmbeddedSubtitle || textTrack === SUBTITLES_OFF ? undefined : setOffsetTenths}
           onAudio={chooseAudio}
           onText={chooseTextTrack}
         />
@@ -1438,12 +1488,16 @@ function TracksPanel({
   audio,
   text,
   selectedText,
+  offsetTenths,
+  onOffset,
   onAudio,
   onText,
 }: {
   audio: AudioChoice[]
   text: TrackChoice[]
   selectedText: string
+  offsetTenths: number
+  onOffset?: (tenths: number) => void
   onAudio: (id: string) => void
   onText: (key: string) => void
 }) {
@@ -1452,7 +1506,7 @@ function TracksPanel({
   return (
     <div
       data-interactive
-      className="absolute right-[max(1rem,var(--safe-right))] bottom-[calc(6rem+var(--safe-bottom))] grid w-[min(520px,calc(100vw-2rem))] grid-cols-2 overflow-hidden rounded-[14px] border border-line bg-ground-raise/92 shadow-[0_20px_60px_color-mix(in_srgb,var(--shadow)_60%,transparent)] backdrop-blur-[20px] sm:right-[max(1.75rem,var(--safe-right))]"
+      className="absolute right-[max(1rem,var(--safe-right))] bottom-[calc(6rem+var(--safe-bottom))] grid max-h-[calc(100dvh-7rem-var(--safe-bottom))] w-[min(520px,calc(100vw-2rem))] grid-cols-2 overflow-y-auto rounded-[14px] border border-line bg-ground-raise/92 shadow-[0_20px_60px_color-mix(in_srgb,var(--shadow)_60%,transparent)] backdrop-blur-[20px] sm:right-[max(1.75rem,var(--safe-right))]"
     >
       <section className="max-h-[60vh] overflow-y-auto p-4" aria-label={t('playerAudio')}>
         <h4 className="mb-2 font-bold text-[13px] text-ink-3">{t('playerAudio')}</h4>
@@ -1484,6 +1538,36 @@ function TracksPanel({
           />
         ))}
       </section>
+      {onOffset ? (
+        <section className="col-span-2 border-line border-t px-4 py-3" aria-label={t('playerSubtitleOffset')}>
+          <div className="mb-2 flex items-center gap-2 text-[13px]">
+            <h4 className="font-bold text-ink-3">{t('playerSubtitleOffset')}</h4>
+            <output className="font-semibold tabular-nums">
+              {t('playerOffsetSeconds', { seconds: `${offsetTenths > 0 ? '+' : ''}${offsetTenths / 10}` })}
+            </output>
+            <button
+              type="button"
+              className="ml-auto rounded-md px-2 py-1 hover:bg-glass disabled:opacity-40"
+              disabled={offsetTenths === 0}
+              onClick={() => onOffset(0)}
+            >
+              {t('playerOffsetReset')}
+            </button>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {[-10, -1, 1, 10].map((step) => (
+              <button
+                key={step}
+                type="button"
+                className="min-h-10 rounded-lg bg-glass text-[13px] font-semibold tabular-nums hover:bg-white/15"
+                onClick={() => onOffset(offsetTenths + step)}
+              >
+                {t(step < 0 ? 'playerOffsetEarlier' : 'playerOffsetLater', { seconds: Math.abs(step) / 10 })}
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : null}
       {locked ? (
         <p className="col-span-2 border-line border-t px-4 py-2.5 text-[12px] text-ink-3">
           {t('playerEmbeddedTracksLocked')}
