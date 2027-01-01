@@ -144,6 +144,7 @@ export default defineConfig({
             additionalExports: {
               DownloaderHub: 'DurableObject',
               DriveRelay: 'DurableObject',
+              StreamRelay: 'DurableObject',
               LiveHub: 'DurableObject',
             },
             wrangler: {

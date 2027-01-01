@@ -53,6 +53,10 @@ class_name = "LiveHub"
 name = "DRIVE_RELAY"
 class_name = "DriveRelay"
 
+[[durable_objects.bindings]]
+name = "STREAM_RELAY"
+class_name = "StreamRelay"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["DownloaderHub"]
@@ -64,6 +68,10 @@ new_sqlite_classes = ["LiveHub"]
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["DriveRelay"]
+
+[[migrations]]
+tag = "v4"
+new_sqlite_classes = ["StreamRelay"]
 
 # Pieces of torrents being streamed while they download; deleted as soon as a
 # download is archived, canceled or fails. A 1-day lifecycle rule on the bucket

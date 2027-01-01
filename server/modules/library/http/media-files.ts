@@ -55,6 +55,36 @@ const listQuerySchema = z
   })
 
 export function registerMediaFileRoutes(routes: Hono<LibraryEnv>) {
+  routes.get('/playback-lines', async (c) => {
+    const relay = c.env.STREAM_RELAY.getByName('shared')
+    const fileId = c.req.query('file')
+    if (fileId) {
+      const file = await c.get('deps').mediaFilesRepo.get(fileId)
+      if (!file || (await c.get('deps').storagesRepo?.getEnabled(file.storageId))?.kind !== 'onedrive')
+        return c.json({ lines: [] })
+    }
+    return relay.fetch('https://relay/status')
+  })
+  routes.post(
+    '/playback-lines',
+    requireAdminMiddleware,
+    zValidator(
+      'json',
+      z.discriminatedUnion('action', [
+        z.object({ action: z.literal('pair'), key: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+        z.object({ action: z.literal('subscribe'), url: z.string().max(4096).url().startsWith('https://') }).strict(),
+        z.object({ action: z.enum(['refresh', 'test', 'clear', 'unlink']) }).strict(),
+      ]),
+    ),
+    async (c) => {
+      const command = c.req.valid('json')
+      const relay = c.env.STREAM_RELAY.getByName('shared')
+      return relay.fetch(`https://relay/${command.action}`, {
+        method: 'POST',
+        body: command.action === 'pair' ? command.key : JSON.stringify(command),
+      })
+    },
+  )
   routes.get('/media-files', requireAdminMiddleware, zValidator('query', listQuerySchema), async (c) => {
     const query = c.req.valid('query')
     const result = await c.get('deps').mediaFilesRepo.list(query)
@@ -86,6 +116,26 @@ export function registerMediaFileRoutes(routes: Hono<LibraryEnv>) {
         method: c.req.method === 'HEAD' ? 'HEAD' : 'GET',
         hls: hlsLink(`/api/media-files/${fileId}/stream`),
       })
+      const line = c.req.query('line')
+      if (!path && c.req.method === 'GET' && line && /^(auto|[a-f0-9]{16})$/.test(line) && opened.kind === 'redirect') {
+        const location = new URL(opened.location)
+        if (
+          location.protocol === 'https:' &&
+          /\.(sharepoint\.com|1drv\.com|sharepoint\.cn)$/i.test(location.hostname)
+        ) {
+          const file = await c.get('deps').mediaFilesRepo.get(fileId)
+          if (file && (await c.get('deps').storagesRepo?.getEnabled(file.storageId))?.kind === 'onedrive') {
+            const response = await c.env.STREAM_RELAY.getByName('shared')
+              .fetch('https://relay/play', {
+                method: 'POST',
+                body: JSON.stringify({ action: 'play', line, url: opened.location, range: c.req.header('Range') }),
+              })
+              .catch(() => null)
+            if (response?.ok && response.body) return response
+            return new Response(null, { status: 503, headers: { 'Cache-Control': 'no-store' } })
+          }
+        }
+      }
       return respondWithArchivedFile(c, opened)
     } catch (error) {
       return archivedFileError(c, error)

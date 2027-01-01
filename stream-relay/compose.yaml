@@ -1,0 +1,19 @@
+services:
+  stream:
+    container_name: airtrove-stream
+    build: .
+    environment:
+      SITE: ${AIRTROVE_SITE:-https://movie.seafeawea.party}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - state:/data
+    mem_limit: 512m
+    pids_limit: 128
+    logging:
+      driver: local
+volumes:
+  state:
