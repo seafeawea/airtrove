@@ -65,9 +65,28 @@ export function registerMediaFileRoutes(routes: Hono<LibraryEnv>) {
     const file = await c.get('deps').mediaFilesRepo.get(fileId)
     return file && (await c.get('deps').storagesRepo?.getEnabled(file.storageId))?.kind === 'onedrive' ? file : null
   }
+  async function singaporeAddress(c: Context<LibraryEnv>, file: MediaFileRecord) {
+    const ticket = await issueStremioTicket(playTicketSecret(c), {
+      kind: 'play',
+      userId: c.get('principal').userId,
+      storageId: file.storageId,
+      objectKey: file.objectKey,
+    })
+    c.header('Cache-Control', 'private, no-store')
+    c.header('Referrer-Policy', 'no-referrer')
+    // Caddy sends the workers.dev Host upstream but preserves the public host.
+    // Never interpolate a client-supplied host into a bearer-ticket URL.
+    const viaWorker = new URL(c.req.url).hostname === 'airtrove.xzszqgjs.workers.dev'
+    const forwarded = c.req.header('X-Forwarded-Host')
+    const sameOrigin = !viaWorker || forwarded === 'movie.seafeawea.party' || forwarded === 'test2.seafeawea.party'
+    const path = `/sg-video/${ticket}`
+    return sameOrigin ? path : `https://movie.seafeawea.party${path}`
+  }
   routes.get('/media-files/:fileId/sg-route', zValidator('param', fileParamsSchema), async (c) => {
     c.header('Cache-Control', 'private, no-store')
-    return c.json({ available: Boolean(await singaporeFile(c, c.req.valid('param').fileId)) })
+    const file = await singaporeFile(c, c.req.valid('param').fileId)
+    if (file && c.req.query('prepare') === '1') return c.json({ available: true, url: await singaporeAddress(c, file) })
+    return c.json({ available: Boolean(file) })
   })
   routes.get('/media-files', requireAdminMiddleware, zValidator('query', listQuerySchema), async (c) => {
     const query = c.req.valid('query')
@@ -96,22 +115,7 @@ export function registerMediaFileRoutes(routes: Hono<LibraryEnv>) {
       if (!path && c.req.query('line') === 'sg') {
         const file = await singaporeFile(c, fileId)
         if (file) {
-          const ticket = await issueStremioTicket(playTicketSecret(c), {
-            kind: 'play',
-            userId: c.get('principal').userId,
-            storageId: file.storageId,
-            objectKey: file.objectKey,
-          })
-          c.header('Cache-Control', 'private, no-store')
-          c.header('Referrer-Policy', 'no-referrer')
-          // Caddy sends the workers.dev Host upstream but preserves the public host.
-          // Never interpolate a client-supplied host into a bearer-ticket URL.
-          const viaWorker = new URL(c.req.url).hostname === 'airtrove.xzszqgjs.workers.dev'
-          const forwarded = c.req.header('X-Forwarded-Host')
-          const sameOrigin =
-            !viaWorker || forwarded === 'movie.seafeawea.party' || forwarded === 'test2.seafeawea.party'
-          const path = `/sg-video/${ticket}`
-          return c.redirect(sameOrigin ? path : `https://movie.seafeawea.party${path}`, 302)
+          return c.redirect(await singaporeAddress(c, file), 302)
         }
       }
       const opened = await openIndexedFile(c.get('deps'), credentialsSecret(c), {

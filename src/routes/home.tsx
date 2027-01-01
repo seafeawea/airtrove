@@ -35,6 +35,7 @@ import { useRecentLibraryTitles, useTrendingMedia } from '@/shared/lib/hooks/use
 import { useContinueWatching } from '@/shared/lib/hooks/use-playback-queries'
 import { requestProgress, useRequests } from '@/shared/lib/hooks/use-request-queries'
 import { useBookSearch, useMusicChart } from '@/shared/lib/hooks/use-resource-queries'
+import { useVideoIntent } from '@/shared/lib/hooks/use-video-start'
 import { cn } from '@/shared/lib/utils'
 import { ScrollRow } from '@/shared/ui/scroll-row'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -188,6 +189,7 @@ export function HomePage() {
 }
 
 function ContinueStage({ item }: { item: ContinueWatchingItem }) {
+  const intent = useVideoIntent(item)
   const { t } = useTranslation()
   const episodeTitle = item.episodeTitle
   const left = timeLeftLabel(item, t)
@@ -212,7 +214,7 @@ function ContinueStage({ item }: { item: ContinueWatchingItem }) {
         </div>
       ) : null}
       <div className="mt-5 flex items-center gap-3">
-        <Link to={continueWatchingPath(item)} className={primaryClassName}>
+        <Link {...intent} to={continueWatchingPath(item)} className={primaryClassName}>
           <Play className="size-5 shrink-0 fill-current" aria-hidden="true" />
           <span className="truncate tabular-nums">{left ? t('playResumeLeft', { left }) : t('playResume')}</span>
         </Link>
@@ -393,6 +395,7 @@ function RowLink({ to, children }: { to: string; children: ReactNode }) {
 }
 
 function ContinueCard({ item }: { item: ContinueWatchingItem }) {
+  const intent = useVideoIntent(item)
   const { t } = useTranslation()
   const art = item.backdropUrl ?? item.stillUrl
   const logo = item.logoUrl
@@ -436,6 +439,7 @@ function ContinueCard({ item }: { item: ContinueWatchingItem }) {
         className="pointer-events-none absolute inset-x-0 top-0 aspect-video transition-transform duration-400 ease-out-quint group-hover/item:-translate-y-[3px]"
       >
         <Link
+          {...intent}
           to={continueWatchingPath(item)}
           aria-label={t('homeResumeTitle', { title: item.title })}
           title={t('playResume')}

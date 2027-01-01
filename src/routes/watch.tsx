@@ -12,6 +12,7 @@ import { useDownloadFiles } from '@/shared/lib/hooks/use-download-task-queries'
 import { useLeaveBack } from '@/shared/lib/hooks/use-leave-back'
 import { useMediaDetails, useSeasonDetails } from '@/shared/lib/hooks/use-media-queries'
 import { useFileSubtitles, usePlayback } from '@/shared/lib/hooks/use-playback-queries'
+import { useStartup } from '@/shared/lib/hooks/use-video-start'
 import { nextInQueue } from '@/shared/lib/play-queue'
 import { titleAction } from '@/shared/lib/title-action'
 
@@ -28,7 +29,8 @@ export function WatchMoviePage() {
   const downloadId = action?.kind === 'playNow' ? action.download.id : null
   const downloadFiles = useDownloadFiles(downloadId)
   const playbackTitle = useMemo(() => ({ kind: 'movie', tmdbId }) as const, [tmdbId])
-  const playback = usePlayback(valid && action ? playbackTitle : null)
+  const playback = usePlayback(valid ? playbackTitle : null)
+  const startup = useStartup(location.key, !availability.isPending, !playback.isPending)
   const subtitles = useFileSubtitles(action?.kind === 'play' ? action.version.id : null)
   const title = details.data?.title ?? ''
   const backHref = `/movies/${tmdbId}`
@@ -41,6 +43,7 @@ export function WatchMoviePage() {
     if (action.kind === 'play') {
       return (
         <WebPlayer
+          startup={startup}
           key={action.version.links.stream}
           src={action.version.links.stream}
           fileId={action.version.id}
@@ -61,6 +64,7 @@ export function WatchMoviePage() {
     if (file) {
       return (
         <WebPlayer
+          startup={startup}
           key={file.links.stream}
           src={file.links.stream}
           sizeBytes={file.sizeBytes}
@@ -134,7 +138,8 @@ export function WatchEpisodePage() {
     () => (valid ? ({ kind: 'episode', tmdbId, seasonNumber, episodeNumber } as const) : null),
     [valid, tmdbId, seasonNumber, episodeNumber],
   )
-  const playback = usePlayback(playsOnWeb(play) ? playbackTitle : null)
+  const playback = usePlayback(playbackTitle)
+  const startup = useStartup(location.key, !season.isPending, !playback.isPending)
   const subtitles = useFileSubtitles(play.kind === 'play' ? play.version.id : null)
 
   const seriesTitle = series.data?.title ?? ''
@@ -179,6 +184,7 @@ export function WatchEpisodePage() {
     const src = play.kind === 'play' ? play.version.links.stream : play.stream
     return (
       <WebPlayer
+        startup={startup}
         key={src}
         src={src}
         fileId={play.kind === 'play' ? play.version.id : null}

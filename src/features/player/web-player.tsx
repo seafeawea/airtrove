@@ -56,6 +56,7 @@ import { apiRequest } from '@/shared/api/client'
 import { usePlayAddress } from '@/shared/lib/hooks/use-availability-queries'
 import { useLeaveBack } from '@/shared/lib/hooks/use-leave-back'
 import { useEmbeddedTracks } from '@/shared/lib/hooks/use-playback-queries'
+import { prefersSingapore, preparedKey, type Startup } from '@/shared/lib/hooks/use-video-start'
 import { inJellyfinDesktop } from '@/shared/lib/jellyfin-desktop'
 import { formatClock } from '@/shared/lib/players'
 import { queryKeys } from '@/shared/lib/query-keys'
@@ -101,6 +102,7 @@ export interface EpisodeEntry {
 }
 
 interface WebPlayerProps {
+  startup?: Startup
   src: string
   sizeBytes?: number
   fileId?: string | null
@@ -189,6 +191,7 @@ function sessionMediaUrl(url: string) {
 
 function PlayerSurface({
   src: sourceUrl,
+  startup,
   sizeBytes,
   title,
   subtitle,
@@ -212,6 +215,15 @@ function PlayerSurface({
   const mpv = Boolean(fileId) && inJellyfinDesktop()
   const { user } = useAuth()
   const preference = `airtrove.video-route.${user.id}`
+  const [line, setLine] = useState(() => {
+    return fileId && !mpv && prefersSingapore(user.id) ? 'sg' : ''
+  })
+  // Freeze the source at mount: a late prefetch must not restart playback.
+  const [prepared, setPrepared] = useState(() => {
+    if (!fileId || !line) return null
+    const entry = queryClient.getQueryState<string | null>(preparedKey(user.id, fileId))
+    return entry?.data && Date.now() - entry.dataUpdatedAt < 45000 ? entry.data : null
+  })
   const sgAvailable =
     useQuery({
       queryKey: ['playback-lines', user.id, fileId],
@@ -220,23 +232,26 @@ function PlayerSurface({
           `/api/media-files/${encodeURIComponent(fileId ?? '')}/sg-route`,
           'Playback route unavailable',
         ),
-      enabled: !!fileId && !mpv,
+      enabled: !!fileId && !mpv && !prepared,
       retry: false,
       refetchOnWindowFocus: false,
     }).data?.available ?? false
-  const [line, setLine] = useState(() => {
-    if (!fileId || mpv) return ''
-    try {
-      const saved = localStorage.getItem(preference) ?? ''
-      return saved === 'sg' ? saved : ''
-    } catch {
-      return ''
-    }
+  const [initialAt] = useState(() => {
+    const at = playback?.positionSeconds ?? 0
+    return fileId && !mpv && at > 0 && at < (playback?.durationSeconds ?? 0) - 5 ? at : 0
   })
+  useEffect(() => {
+    const video = videoRef.current
+    if (!startup || !video?.requestVideoFrameCallback) return
+    const id = video.requestVideoFrameCallback(() => startup('first-frame'))
+    return () => video.cancelVideoFrameCallback(id)
+  }, [startup])
   const [fellBack, setFellBack] = useState(false)
   const resumeLine = useRef<{ at: number; paused: boolean } | null>(null)
   const originalSrc = sessionMediaUrl(sourceUrl)
-  const src = line ? `${originalSrc}${originalSrc.includes('?') ? '&' : '?'}line=${line}` : originalSrc
+  const src = line ? (prepared ?? `${originalSrc}${originalSrc.includes('?') ? '&' : '?'}line=${line}`) : originalSrc
+  const [switched, setSwitched] = useState(false)
+  const videoSrc = initialAt && !switched && !src.includes('#') ? `${src}#t=${initialAt}` : src
   const mpvAddress = usePlayAddress(mpv ? (fileId ?? null) : null)
 
   const paused = usePlayer((state) => state.paused)
@@ -787,7 +802,8 @@ function PlayerSurface({
     if (resumed.current || mediaDuration <= 0) return
     resumed.current = true
     const at = playback?.positionSeconds ?? 0
-    if (at > 0 && at < mediaDuration - 5) void store.seek(at)
+    if (at > 0 && at < mediaDuration - 5 && Math.abs((videoRef.current?.currentTime ?? 0) - at) > 0.25)
+      void store.seek(at)
   }, [mediaDuration, playback, store])
 
   const onEnded = () => {
@@ -798,7 +814,12 @@ function PlayerSurface({
   function switchLine(value: string, fallback = false) {
     if (line === value) return
     const video = videoRef.current
-    resumeLine.current ??= { at: video?.currentTime || position.current.time, paused: !fallback && paused }
+    resumeLine.current ??= {
+      at: video?.currentTime || position.current.time || (!resumed.current ? initialAt : 0),
+      paused: !fallback && paused,
+    }
+    setSwitched(true)
+    setPrepared(null)
     setFellBack(fallback)
     store.dismissError()
     setLine(value)
@@ -821,7 +842,16 @@ function PlayerSurface({
 
   // [spec: cloud-drives/quark-hls-playback] [spec: playback/uc-refused]
   const playHlsInstead = (event: SyntheticEvent<HTMLVideoElement>) => {
+    if (prepared && line && !hls) {
+      startup?.('prefetch-retry')
+      const video = videoRef.current
+      if (video && video.currentTime > 0) resumeLine.current = { at: video.currentTime, paused: false }
+      store.dismissError()
+      setPrepared(null)
+      return
+    }
     if (line && !hls) {
+      startup?.('direct-fallback')
       switchLine('', true)
       return
     }
@@ -935,7 +965,19 @@ function PlayerSurface({
           <HlsJsVideo {...mediaProps} source={hlsSource} />
         </Suspense>
       ) : (
-        <Video {...mediaProps} src={src} onLoadedMetadata={restoreLine} onError={playHlsInstead} />
+        <Video
+          {...mediaProps}
+          src={videoSrc}
+          onLoadStart={() => startup?.(prepared ? 'sg-prepared' : line ? 'sg-request' : 'direct-request')}
+          onLoadedMetadata={(event) => {
+            startup?.('metadata')
+            restoreLine(event)
+          }}
+          onSeeked={() => startup?.('seeked')}
+          onCanPlay={() => startup?.('canplay')}
+          onPlaying={() => startup?.('playing')}
+          onError={playHlsInstead}
+        />
       )}
 
       <Gesture type="tap" pointer="mouse" action="togglePaused" />
@@ -1047,7 +1089,7 @@ function PlayerSurface({
           className="absolute inset-x-0 bottom-0 pb-[max(22px,var(--safe-bottom))] pr-[max(1rem,var(--safe-right))] pl-[max(1rem,var(--safe-left))] sm:pr-[max(1.75rem,var(--safe-right))] sm:pl-[max(1.75rem,var(--safe-left))]"
         >
           <div className="flex items-center justify-between gap-1">
-            {sgAvailable && !hls ? (
+            {(prepared || sgAvailable) && !hls ? (
               <select
                 aria-label={t('relayLine')}
                 className="max-w-[42%] truncate rounded-md bg-shade/80 px-2 py-1 text-base text-ink mouse:text-xs"

@@ -50,6 +50,16 @@ class FakeTextTrackList extends EventTarget {
   readonly #tracks = new Map<HTMLTrackElement, FakeTextTrack>()
   constructor(private readonly media: HTMLMediaElement) {
     super()
+    // Browsers notify textTracks when the subtitle query finishes after the player mounts.
+    new MutationObserver((records) => {
+      this.sync()
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof HTMLTrackElement)
+            this.dispatchEvent(Object.assign(new Event('addtrack'), { track: this.#tracks.get(node) }))
+        }
+      }
+    }).observe(media, { childList: true })
   }
   sync(): this {
     const elements = [...this.media.querySelectorAll('track')]
@@ -217,6 +227,65 @@ afterEach(() => {
 })
 
 describe('web player', () => {
+  it('uses a prepared SG address once, then retries the normal signed route before direct', async () => {
+    serveFilm({ playback: { positionSeconds: 300, durationSeconds: 6000, tracked: true } })
+    const preference = 'airtrove.video-route.user-1'
+    localStorage.setItem(preference, 'sg')
+    onTestFinished(() => localStorage.removeItem(preference))
+    const url = `/sg-video/payload.${'x'.repeat(43)}`
+    const warm = vi.fn()
+    server.use(
+      http.get('/api/media-files/:id/sg-route', ({ request }) =>
+        HttpResponse.json({
+          available: true,
+          url: new URL(request.url).searchParams.get('prepare') === '1' ? url : undefined,
+        }),
+      ),
+      http.head(url, () => {
+        warm()
+        return new HttpResponse(null)
+      }),
+    )
+    renderApp(`/movies/${DUNE}`, { role: 'user' })
+    const play = await screen.findByRole('link', { name: /Resume|Play$/ })
+    fireEvent.pointerEnter(play)
+    fireEvent.focus(play)
+    await waitFor(() => expect(warm).toHaveBeenCalledTimes(1))
+    fireEvent.click(play)
+    const video = await screen.findByLabelText('Dune: Part Two', { selector: 'video' })
+    expect(video.getAttribute('src')).toBe(`${url}#t=300`)
+    fireEvent.error(video)
+    expect(video.getAttribute('src')).toBe('/api/media-files/f-1080/stream?line=sg#t=300')
+    fireEvent.error(video)
+    expect(video.getAttribute('src')).toBe('/api/media-files/f-1080/stream')
+    fireEvent.loadedMetadata(video)
+    expect((video as HTMLVideoElement).currentTime).toBe(300)
+  })
+
+  it('requests playback progress without waiting for the file list', async () => {
+    serveFilm({})
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const progress = vi.fn()
+    server.use(
+      http.get('/api/availability', async () => {
+        await gate
+        return HttpResponse.json([])
+      }),
+      http.get('/api/movie-playback-states/:tmdbId', () => {
+        progress()
+        return HttpResponse.json(playbackState())
+      }),
+    )
+    renderApp(`/watch/movie/${DUNE}`, { role: 'user' })
+    try {
+      await waitFor(() => expect(progress).toHaveBeenCalled())
+    } finally {
+      release()
+    }
+  })
   it('switches OneDrive lines at the current time and returns to direct playback on error', async () => {
     const reports = serveFilm({ workerOrigin: 'https://airtrove.xzszqgjs.workers.dev' })
     server.use(http.get('/api/media-files/:id/sg-route', () => HttpResponse.json({ available: true })))
@@ -326,6 +395,7 @@ describe('web player', () => {
 
     const video = (await screen.findByLabelText('Dune: Part Two', { selector: 'video' })) as HTMLVideoElement
     fireEvent(video, new Event('loadedmetadata'))
+    expect(video.getAttribute('src')).toMatch(/#t=2760$/)
     expect(video.currentTime).toBe(46 * 60)
     fireEvent(video, new Event('timeupdate'))
     expect(screen.getByText('46:00')).toBeInTheDocument()

@@ -495,6 +495,12 @@ describe('availability', () => {
     expect(await (await apiFetch(`${root}/sg-route`, { cookie })).json()).toEqual({ available: false })
     await env.DB.prepare("UPDATE storages SET kind = 'onedrive' WHERE id = ?").bind(instance.storage.id).run()
     expect(await (await apiFetch(`${root}/sg-route`, { cookie })).json()).toEqual({ available: true })
+    const prepared = await apiFetch(`${root}/sg-route?prepare=1`, { cookie })
+    expect(prepared.headers.get('Cache-Control')).toContain('no-store')
+    expect(await prepared.json()).toEqual({
+      available: true,
+      url: expect.stringMatching(/^\/sg-video\/[\w-]+\.[\w-]{43}$/),
+    })
     const worker = src.replace('movie.seafeawea.party', 'airtrove.xzszqgjs.workers.dev')
     for (const host of ['movie.seafeawea.party', 'test2.seafeawea.party']) {
       for (const response of [

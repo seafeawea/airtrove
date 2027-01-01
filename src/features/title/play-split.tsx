@@ -8,6 +8,7 @@ import { Link } from 'react-router'
 import { toast } from 'sonner'
 import { usePlayAddress } from '@/shared/lib/hooks/use-availability-queries'
 import { usePlayerPreferences, useSetDefaultPlayer } from '@/shared/lib/hooks/use-playback-queries'
+import { useVideoIntent } from '@/shared/lib/hooks/use-video-start'
 import { desktopContext } from '@/shared/lib/jellyfin-desktop'
 import {
   canResume,
@@ -50,6 +51,7 @@ export function PlaySplit({
   label?: string
 }) {
   const { t } = useTranslation()
+  const intent = useVideoIntent(version.id)
   const preferences = usePlayerPreferences()
   const setDefault = useSetDefaultPlayer()
   const player = effectivePlayer(preferences.data?.defaultPlayer, webPlayable)
@@ -82,7 +84,7 @@ export function PlaySplit({
   let primary: ReactNode
   if (!external) {
     primary = (
-      <Link to={watchHref} className={cn(splitClassName, brandClassName)}>
+      <Link {...intent} to={watchHref} className={cn(splitClassName, brandClassName)}>
         {icon}
         <span className="truncate tabular-nums">{label}</span>
       </Link>
