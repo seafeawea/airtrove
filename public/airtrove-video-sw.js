@@ -136,7 +136,33 @@ async function identify(head, state, size, tag) {
   return Array.from(new Uint8Array(digest), (x) => x.toString(16).padStart(2, '0')).join('')
 }
 
-async function media(request) {
+// Only send byte deltas to the page that requested this video. Do not expose the signed path.
+async function meter(clientId, request) {
+  const client = clientId && (await self.clients.get(clientId))
+  if (!client) return () => {}
+  const url = new URL(request.url)
+  url.hash = ''
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url.href))
+  const source = Array.from(new Uint8Array(digest), (x) => x.toString(16).padStart(2, '0')).join('')
+  let local = 0
+  let network = 0
+  let last = 0
+  return (cached, received, detail) => {
+    local += cached
+    network += received
+    const now = performance.now()
+    if (!detail && now - last < 250) return
+    last = now
+    try {
+      client.postMessage({ type: 'airtrove-transfer', source, local, network, ...detail })
+    } catch {
+      // A closing player must not interrupt delivery.
+    }
+    local = network = 0
+  }
+}
+
+async function media(request, clientId) {
   const range = request.headers.get('Range')
   const part = /^bytes=(\d+)-(\d*)$/i.exec(range ?? '')
   if ((range && !part) || request.headers.has('If-Range')) return
@@ -144,6 +170,7 @@ async function media(request) {
   if (!state?.enabled || !state.owner) return
   // An authenticated HEAD follows the same signed redirect as the player.
   // Even a full hit requires a live authorization check and current strong ETag.
+  const checking = performance.now()
   const head = await fetch(request.url, {
     method: 'HEAD',
     mode: 'same-origin',
@@ -151,11 +178,17 @@ async function media(request) {
     cache: 'no-store',
     signal: request.signal,
   })
+  const checkMs = performance.now() - checking
   const size = Number(head.headers.get('Content-Length'))
   const tag = head.headers.get('ETag')
   if (head.status !== 200 || !Number.isSafeInteger(size) || size <= 0 || !tag || !/^"[^"]+"$/.test(tag)) return
   const id = await identify(head, state, size, tag)
   if (!id) return
+  const report = await meter(clientId, request).catch(() => () => {})
+  report(0, 0, {
+    checkMs,
+    resolveMs: Number(/sg_resolve;dur=([\d.]+)/.exec(head.headers.get('Server-Timing') ?? '')?.[1]),
+  })
   const limit = await budget()
   let pos = part ? Number(part[1]) : 0
   const end = part?.[2] ? Math.min(size - 1, Number(part[2])) : size - 1
@@ -173,6 +206,7 @@ async function media(request) {
   let pending
   let writable = limit > 0
   async function connect() {
+    const start = performance.now()
     const response = await fetch(head.url, {
       headers: { Range: `bytes=${pos}-${end}` },
       mode: 'same-origin',
@@ -191,11 +225,19 @@ async function media(request) {
       throw new Error('Invalid video range')
     }
     reader = response.body.getReader()
+    const timing = response.headers.get('Server-Timing') ?? ''
+    report(0, 0, {
+      responseMs: performance.now() - start,
+      cache: response.headers.get('X-Airtrove-Cache'),
+      driveMs: Number(/sg_drive;dur=([\d.]+)/.exec(timing)?.[1]),
+      blockMs: Number(/sg_block;dur=([\d.]+)/.exec(timing)?.[1]),
+    })
   }
   if (!local) await connect()
   const body = new ReadableStream({
     async pull(controller) {
       if (pos > end) {
+        report(0, 0, {})
         controller.close()
         return
       }
@@ -207,6 +249,7 @@ async function media(request) {
           const bytes = block.subarray(offset, offset + end - pos + 1)
           if (bytes.length) {
             controller.enqueue(bytes)
+            report(bytes.length, 0)
             pos += bytes.length
             return
           }
@@ -218,6 +261,7 @@ async function media(request) {
       const { value, done } = await reader.read()
       if (done || !value?.length || value.length > end - pos + 1) throw new Error('Short video response')
       controller.enqueue(value)
+      report(0, value.length)
       let i = 0
       while (i < value.length) {
         const offset = pos % UNIT
@@ -235,9 +279,13 @@ async function media(request) {
         pos += length
         i += length
       }
-      if (pos > end) controller.close()
+      if (pos > end) {
+        report(0, 0, {})
+        controller.close()
+      }
     },
     cancel() {
+      report(0, 0, {})
       abort.abort()
       return reader?.cancel().catch(() => {})
     },
@@ -256,7 +304,7 @@ self.addEventListener('fetch', (event) => {
   )
     return
   event.respondWith(
-    media(req)
+    media(req, event.clientId)
       .catch(() => null)
       .then((response) => response ?? fetch(req)),
   )

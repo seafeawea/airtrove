@@ -112,13 +112,27 @@ test('video cache validates each ticket and isolates versions, accounts and sign
         url,
       )
     }
+    await page.evaluate(() => {
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        const data = event.data
+        if (data.type !== 'airtrove-transfer') return
+        for (const key of ['local', 'network']) {
+          document.body.dataset[key] = String(Number(document.body.dataset[key] ?? 0) + data[key])
+        }
+        if (JSON.stringify(data).includes('/sg-video/')) document.body.dataset.leak = 'yes'
+      })
+    })
     await control('session', 'member')
     expect(await load()).toBe(true)
     await expect.poll(() => control('status')).toBe(2)
+    await expect(page.locator('body')).toHaveAttribute('data-network', String(file.length))
     const cold = hits
     expect(cold).toBeGreaterThan(0)
     expect(await load()).toBe(true)
     expect(hits).toBe(cold)
+    await expect(page.locator('body')).toHaveAttribute('data-local', String(file.length))
+    await expect(page.locator('body')).toHaveAttribute('data-network', String(file.length))
+    await expect(page.locator('body')).not.toHaveAttribute('data-leak', 'yes')
     await page.context().setOffline(true)
     try {
       expect(await load()).toBe(false)

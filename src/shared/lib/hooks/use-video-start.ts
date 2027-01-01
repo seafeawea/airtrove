@@ -86,17 +86,22 @@ export function useVideoIntent(target: ContinueWatchingItem | string, position =
   return { onPointerEnter: intent, onFocus: intent, onPointerDown: intent }
 }
 
-export type Startup = (stage: string) => void
+export type Startup = ((stage: string) => void) & { timings: Record<string, number> }
 export function useStartup(key: string, filesReady: boolean, progressReady: boolean) {
   const mark = useMemo(() => {
     const start = performance.now()
     const seen = new Set<string>()
-    return (stage: string) => {
-      if (seen.has(stage) || (seen.has('playing') && stage !== 'first-frame')) return
-      seen.add(stage)
-      // No URLs, tickets, titles or account identifiers in the performance timeline.
-      performance.measure?.(`airtrove:${stage}`, { start, end: performance.now(), detail: { navigation: key } })
-    }
+    const timings: Record<string, number> = {}
+    return Object.assign(
+      (stage: string) => {
+        if (seen.has(stage) || (seen.has('playing') && stage !== 'first-frame')) return
+        seen.add(stage)
+        timings[stage] = performance.now() - start
+        // No URLs, tickets, titles or account identifiers in the performance timeline.
+        performance.measure?.(`airtrove:${stage}`, { start, end: performance.now(), detail: { navigation: key } })
+      },
+      { timings },
+    )
   }, [key])
   useEffect(() => {
     if (filesReady) mark('files')

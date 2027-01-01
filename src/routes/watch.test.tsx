@@ -715,6 +715,28 @@ describe('web player settings and devices', () => {
     return { view, video }
   }
 
+  it('shows live playback stats, ignores pauses and seeking, and closes without pausing', async () => {
+    const { video } = await openFilm()
+    fireEvent.click(await screen.findByRole('button', { name: 'Playback settings' }))
+    fireEvent.click(screen.getByRole('button', { name: /Playback stats/ }))
+    const stats = within(screen.getByRole('region', { name: 'Playback stats' }))
+    expect(stats.getByText('Downloaded on route')).toBeInTheDocument()
+    fireEvent.waiting(video)
+    fireEvent.waiting(video)
+    fireEvent.playing(video)
+    fireEvent.seeking(video)
+    fireEvent.waiting(video)
+    fireEvent.seeked(video)
+    fireEvent.playing(video)
+    fireEvent.pause(video)
+    fireEvent.waiting(video)
+    fireEvent.playing(video)
+    await waitFor(() => expect(stats.getByText(/^1 \u00b7 [0-9.]+ s$/)).toBeInTheDocument(), { timeout: 2400 })
+    fireEvent.click(stats.getByRole('button', { name: 'Close playback stats' }))
+    expect(screen.queryByRole('region', { name: 'Playback stats' })).toBeNull()
+    expect(video.paused).toBe(false)
+  })
+
   it('plays slower or faster from the settings and with > and < [spec: playback/speed]', async () => {
     const { video } = await openFilm()
     const settings = await screen.findByRole('button', { name: 'Playback settings' })

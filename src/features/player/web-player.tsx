@@ -13,6 +13,7 @@ import {
 import { I18nProvider } from '@videojs/react/i18n'
 import { Video, videoFeatures } from '@videojs/react/video'
 import {
+  Activity,
   ArrowLeft,
   Captions,
   Cast,
@@ -71,8 +72,8 @@ import {
   routePreference,
 } from '@/shared/lib/video-route'
 import { MpvVideo } from './mpv-video'
+import { PlaybackStats, StreamStats, usePlaybackStats } from './playback-stats'
 import {
-  addedSeconds,
   bufferedAhead,
   bufferedShares,
   clampShare,
@@ -291,6 +292,13 @@ function PlayerSurface({
 
   const duration = mediaDuration || playback?.durationSeconds || 0
   const playing = !paused
+  const [statsOpen, setStatsOpen] = useState(false)
+  const stats = usePlaybackStats(
+    videoRef,
+    mpv ? '' : hls ? 'hls' : src,
+    Boolean(line && !hls),
+    hls ? undefined : sizeBytes,
+  )
   const [panel, setPanel] = useState<Panel>(null)
   const [nextDismissed, setNextDismissed] = useState(false)
   const [countdown, setCountdown] = useState<number | null>(null)
@@ -1186,14 +1194,7 @@ function PlayerSurface({
             ) : (
               <span />
             )}
-            {!mpv && !failed && (
-              <StreamStats
-                key={hls ? 'hls' : src}
-                videoRef={videoRef}
-                sizeBytes={hls ? undefined : sizeBytes}
-                ahead={bufferedAhead(bufferedRanges, time)}
-              />
-            )}
+            {!mpv && !failed && <StreamStats stats={stats} ahead={bufferedAhead(bufferedRanges, time)} />}
           </div>
           {fellBack && (
             <p role="status" className="text-xs text-amber-300">
@@ -1270,7 +1271,7 @@ function PlayerSurface({
                 <ListVideo aria-hidden="true" />
               </ControlButton>
             ) : null}
-            {rateAvailable ? (
+            {rateAvailable || !mpv ? (
               <ControlButton
                 label={t('playerSettings')}
                 pressed={panel === 'settings'}
@@ -1324,6 +1325,23 @@ function PlayerSurface({
         </button>
       ) : null}
 
+      {statsOpen && !mpv && !panel ? (
+        <PlaybackStats
+          stats={stats}
+          ahead={bufferedAhead(bufferedRanges, time)}
+          route={
+            hls
+              ? 'HLS'
+              : canRelay && mode === 'auto'
+                ? t(line ? 'relayAutoSG' : 'relayAutoDirect')
+                : t(line ? 'relaySingapore' : 'relayDirect')
+          }
+          sg={!!line && !hls}
+          bitrate={!hls && sizeBytes && duration > 0 ? (sizeBytes * 8) / duration / 1e6 : undefined}
+          startup={startup}
+          onClose={() => setStatsOpen(false)}
+        />
+      ) : null}
       {panel === 'tracks' ? (
         <TracksPanel
           audio={audioTracks}
@@ -1337,6 +1355,15 @@ function PlayerSurface({
       ) : null}
       {panel === 'settings' ? (
         <SettingsPanel
+          statsOpen={statsOpen}
+          onStats={
+            mpv
+              ? undefined
+              : () => {
+                  setStatsOpen(!statsOpen)
+                  setPanel(null)
+                }
+          }
           rate={rate}
           rates={rates}
           onRate={(value) => store.setPlaybackRate(value)}
@@ -1633,69 +1660,6 @@ function ScrubBar({
   )
 }
 
-function StreamStats({
-  videoRef,
-  sizeBytes,
-  ahead,
-}: {
-  videoRef: RefObject<HTMLVideoElement | null>
-  sizeBytes?: number
-  ahead: number
-}) {
-  const { t } = useTranslation()
-  const [speed, setSpeed] = useState<number | null>(null)
-  useEffect(() => {
-    if (!sizeBytes || sizeBytes <= 0) return
-    const video = videoRef.current
-    if (!video) return
-    function snapshot(media: HTMLVideoElement) {
-      const ranges = media.buffered
-      return {
-        at: performance.now(),
-        ranges: Array.from({ length: ranges.length }, (_, i) => [ranges.start(i), ranges.end(i)] as const),
-      }
-    }
-    let samples = [snapshot(video)]
-    const reset = () => {
-      samples = [snapshot(video)]
-      setSpeed(null)
-    }
-    video.addEventListener('seeking', reset)
-    video.addEventListener('emptied', reset)
-    const timer = window.setInterval(() => {
-      const first = samples[0]
-      const last = snapshot(video)
-      const elapsed = (last.at - first.at) / 1000
-      if (video.seeking || elapsed > 6 || !Number.isFinite(video.duration) || video.duration <= 0) {
-        reset()
-        return
-      }
-      if (elapsed <= 0) return
-      const growth = addedSeconds(first.ranges, last.ranges)
-      setSpeed((growth * sizeBytes) / video.duration / elapsed)
-      samples = [...samples.slice(-2), last]
-    }, 1000)
-    return () => {
-      window.clearInterval(timer)
-      video.removeEventListener('seeking', reset)
-      video.removeEventListener('emptied', reset)
-    }
-  }, [videoRef, sizeBytes])
-
-  const rate =
-    speed === null ? '—' : speed >= 1e6 ? `${(speed / 1e6).toFixed(2)} MB/s` : `${Math.round(speed / 1000)} KB/s`
-  return (
-    <div className="pointer-events-none flex justify-end text-xs font-medium tabular-nums">
-      <span className="inline-flex items-center gap-1.5 rounded-md bg-shade/65 px-2 py-1">
-        <Download className="size-3.5" aria-hidden="true" />
-        {t('playerEstimatedSpeed', { rate })}
-        <span aria-hidden="true">·</span>
-        {t('playerBufferedAhead', { seconds: ahead.toFixed(1) })}
-      </span>
-    </div>
-  )
-}
-
 function usePictureBottomInset(videoRef: RefObject<HTMLVideoElement | null>): number {
   const [inset, setInset] = useState(0)
   useEffect(() => {
@@ -1732,6 +1696,8 @@ function SeekIndicatorIcon() {
 }
 
 function SettingsPanel({
+  statsOpen,
+  onStats,
   rate,
   rates,
   onRate,
@@ -1739,6 +1705,8 @@ function SettingsPanel({
   onSubtitleSize,
 }: {
   rate: number
+  statsOpen: boolean
+  onStats?: () => void
   rates: readonly number[]
   onRate: (rate: number) => void
   subtitleSize: SubtitleSize
@@ -1755,6 +1723,18 @@ function SettingsPanel({
       data-interactive
       className="absolute right-[max(1rem,var(--safe-right))] bottom-[calc(6rem+var(--safe-bottom))] grid max-h-[60vh] w-[min(420px,calc(100vw-2rem))] grid-cols-2 overflow-y-auto rounded-[14px] border border-line bg-ground-raise/92 shadow-[0_20px_60px_color-mix(in_srgb,var(--shadow)_60%,transparent)] backdrop-blur-[20px] sm:right-[max(1.75rem,var(--safe-right))]"
     >
+      {onStats ? (
+        <button
+          type="button"
+          aria-pressed={statsOpen}
+          className="col-span-2 flex items-center gap-2 border-line border-b px-4 py-3 text-sm font-semibold hover:bg-glass-hover"
+          onClick={onStats}
+        >
+          <Activity className="size-4" aria-hidden="true" />
+          {t('statsTitle')}
+          <span className="ml-auto text-xs text-ink-3">{t(statsOpen ? 'statsHide' : 'statsShow')}</span>
+        </button>
+      ) : null}
       <section className="p-4" aria-label={t('playerSpeed')}>
         <h4 className="mb-2 font-bold text-[13px] text-ink-3">{t('playerSpeed')}</h4>
         {rates.map((value) => (
