@@ -1,4 +1,5 @@
 export interface InstanceSettings {
+  loginOrigins?: string[]
   site: { origin: string | null; source: 'environment' | 'setting' | null }
   mail: { available: boolean; from: string | null }
   streaming: { available: boolean }
@@ -24,6 +25,7 @@ export interface InstanceVersion {
 }
 
 export interface InstanceSettingsPatch {
+  loginOrigins?: string[]
   siteOrigin?: string
   mailFrom?: string | null
   trakt?: { clientId: string; clientSecret?: string } | null

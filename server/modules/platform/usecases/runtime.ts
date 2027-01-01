@@ -20,6 +20,7 @@ export const DEFAULT_PAUSE_LIMIT_MINUTES = 30
 
 const PLAIN_RUNTIME_KEYS = [
   'site_origin',
+  'login_origins',
   'mail_from',
   'stremio_live_stream_limit',
   'downloader_order',
@@ -119,6 +120,7 @@ function toSettings(stored: PlainRuntimeValues, trakt: TraktApp | null): Runtime
     downloaderOrder: stored.downloader_order ?? [],
     storageRouting: stored.storage_routing ?? {},
     pauseLimitMinutes: stored.pause_limit_minutes ?? DEFAULT_PAUSE_LIMIT_MINUTES,
+    loginOrigins: stored.login_origins,
   }
 }
 
@@ -153,6 +155,7 @@ export interface InstanceSettingsChange {
   trakt?: { clientId: string; clientSecret?: string } | null
   stremioLiveStreamLimit?: number
   pauseLimitMinutes?: number
+  loginOrigins?: string[]
 }
 
 type SettingWrite = { [K in SiteSettingKey]: [key: K, value: SiteSettingValues[K]] }[SiteSettingKey]
@@ -166,6 +169,17 @@ export async function updateInstanceSettings(
   const writes: SettingWrite[] = []
   const clears: SiteSettingKey[] = []
 
+  if (change.loginOrigins !== undefined) {
+    const origins = new Set<string>()
+    for (const value of change.loginOrigins) {
+      const origin = usableOrigin(value)
+      if (!origin || !/^https:\/\/[^/?#@*\\\s]+\/?$/i.test(value) || origin.includes('*')) {
+        throw new InvalidInstanceSettingError('loginOrigins', 'Enter one exact HTTPS origin per line.')
+      }
+      origins.add(origin)
+    }
+    writes.push(['login_origins', [...origins]])
+  }
   if (change.siteOrigin !== undefined) {
     if (context.siteOriginSource === 'environment') throw new SiteOriginFromEnvironmentError()
     const origin = usableOrigin(change.siteOrigin)

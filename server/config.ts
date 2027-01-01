@@ -7,6 +7,7 @@ export interface ResourceConfig {
 }
 
 export interface AppConfig extends ResourceConfig {
+  loginOrigins?: string[]
   metadataOrigin?: string
   metadataListingCache?: false
   cloudOrigin?: string
@@ -37,6 +38,7 @@ export function readConfig(env: Env): AppConfig {
     appHostname,
     resourceUrl,
     authSecret,
+    loginOrigins: env.settings?.loginOrigins,
     ...(env.AIRMETA_ORIGIN?.trim()
       ? { metadataOrigin: parseOrigin(env.AIRMETA_ORIGIN.trim(), 'AIRMETA_ORIGIN').origin }
       : {}),

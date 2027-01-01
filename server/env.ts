@@ -16,6 +16,7 @@ export type RawEnv = Omit<Cloudflare.Env, OptionalVars> & {
 }
 
 export interface RuntimeSettings {
+  loginOrigins?: string[]
   mailFrom: string | null
   trakt: { clientId: string; clientSecret: string } | null
   stremioLiveStreamLimit: number

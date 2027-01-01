@@ -108,6 +108,7 @@ export interface CookieCloudSessions {
 
 export interface SiteSettingValues {
   site_origin: string
+  login_origins: string[]
   mail_from: string
   trakt_app: TraktApp
   stremio_live_stream_limit: number
@@ -143,6 +144,7 @@ const stringRecord = <T extends z.ZodType>(value: T) => z.record(z.string(), val
 
 export const siteSettingSchemas: { [K in SiteSettingKey]: z.ZodType<SiteSettingValues[K]> } = {
   site_origin: z.string().min(1),
+  login_origins: z.array(z.string().min(1).max(500)).max(20),
   mail_from: z.string().min(1),
   trakt_app: z.object({ clientId: z.string().min(1), clientSecret: z.string().min(1) }),
   stremio_live_stream_limit: z.number().int().min(1).max(MAX_STREMIO_LIVE_STREAM_LIMIT),

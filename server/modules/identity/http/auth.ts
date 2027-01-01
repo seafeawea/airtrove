@@ -20,6 +20,10 @@ const invitationParamsSchema = z.object({ token: z.string().trim().min(1).max(20
 
 export const authRoutes = new Hono<IdentityEnv>()
 
+function acceptsOrigin(config: ReturnType<typeof readConfig>, origin: string | undefined) {
+  return !!origin && (origin === config.appOrigin || config.loginOrigins?.includes(origin))
+}
+
 authRoutes.post('/auth/admin/create-user', async (c, next) => {
   const deps = c.get('deps')
   await assertWithinLimit(deps, 'members', async () => (await countedMembers(deps)).length)
@@ -42,7 +46,7 @@ authRoutes.get('/auth/session', async (c) => {
 })
 
 authRoutes.post('/auth/setup', zValidator('json', setupSchema), async (c) => {
-  if (c.req.header('Origin') !== readConfig(c.env).appOrigin) return c.body(null, 403)
+  if (!acceptsOrigin(readConfig(c.env), c.req.header('Origin'))) return c.body(null, 403)
   const cookies = await setUpFirstAdministrator(c.get('deps').accounts, c.req.valid('json'), c.req.raw.headers)
   if (!cookies) return problem(c, 409, 'already-set-up', 'This instance already has an administrator')
   for (const cookie of cookies.getSetCookie()) c.header('Set-Cookie', cookie, { append: true })
@@ -51,7 +55,7 @@ authRoutes.post('/auth/setup', zValidator('json', setupSchema), async (c) => {
 })
 
 authRoutes.post('/auth/password/choose', zValidator('json', choosePasswordSchema), async (c) => {
-  if (c.req.header('Origin') !== readConfig(c.env).appOrigin) return c.body(null, 403)
+  if (!acceptsOrigin(readConfig(c.env), c.req.header('Origin'))) return c.body(null, 403)
   const accounts = c.get('deps').accounts
   const session = await accounts.getSession(c.req.raw.headers)
   if (!session) return problem(c, 401, 'authentication-required', 'Authentication required')
@@ -87,7 +91,7 @@ authRoutes.post(
   zValidator('param', invitationParamsSchema),
   zValidator('json', choosePasswordSchema),
   async (c) => {
-    if (c.req.header('Origin') !== readConfig(c.env).appOrigin) return c.body(null, 403)
+    if (!acceptsOrigin(readConfig(c.env), c.req.header('Origin'))) return c.body(null, 403)
     try {
       const cookies = await acceptInvitation(
         c.get('deps'),

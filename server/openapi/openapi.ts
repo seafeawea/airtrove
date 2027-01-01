@@ -6020,6 +6020,7 @@ function schemas() {
       additionalProperties: false,
       required: ['site', 'mail', 'streaming', 'trakt', 'stremioLiveStreamLimit', 'pauseLimitMinutes'],
       properties: {
+        loginOrigins: { type: 'array', maxItems: 20, items: { type: 'string', format: 'uri' } },
         site: {
           type: 'object',
           additionalProperties: false,
@@ -6070,6 +6071,7 @@ function schemas() {
       additionalProperties: false,
       properties: {
         siteOrigin: { type: 'string', format: 'uri' },
+        loginOrigins: { type: 'array', maxItems: 20, items: { type: 'string', format: 'uri' } },
         mailFrom: { type: ['string', 'null'], format: 'email' },
         trakt: {
           type: ['object', 'null'],

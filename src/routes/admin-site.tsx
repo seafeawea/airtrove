@@ -322,6 +322,7 @@ function SiteSettings({ settings, hasAccount }: { settings: InstanceSettings; ha
     <>
       <SettingsGroup id="site-services-heading" title={t('siteServicesTitle')}>
         <SiteOriginRow key={settings.site.origin ?? ''} settings={settings} />
+        <LoginOriginsRow key={JSON.stringify(settings.loginOrigins)} settings={settings} />
         <MailRow key={settings.mail.from ?? ''} settings={settings} />
       </SettingsGroup>
       <SettingsGroup id="site-integrations-heading" title={t('siteIntegrationsTitle')}>
@@ -426,6 +427,90 @@ function useSaveSetting(onInvalid?: () => void) {
       else toast.error(t('instanceSaveFailed'))
     },
   })
+}
+
+function LoginOriginsRow({ settings }: { settings: InstanceSettings }) {
+  const { t } = useTranslation()
+  const current = (settings.loginOrigins ?? []).join('\n')
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(current)
+  const [invalid, setInvalid] = useState(false)
+  const save = useSaveSetting(() => setInvalid(true))
+  const origins = value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    if (origins.length > 20) {
+      setInvalid(true)
+      return
+    }
+    save.mutate({ loginOrigins: origins }, { onSuccess: () => setEditing(false) })
+  }
+  return (
+    <SettingRow
+      title={t('loginOriginsTitle')}
+      titleFor={editing ? 'login-origins' : undefined}
+      description={t('loginOriginsHelp')}
+      value={<SettingValue muted={!current}>{current.split('\n').join(', ') || t('siteNotConfigured')}</SettingValue>}
+      action={
+        <button
+          type="button"
+          className={adminButtonClass}
+          onClick={() => {
+            setEditing(true)
+            setValue(current)
+            setInvalid(false)
+          }}
+        >
+          {t('loginOriginsEdit')}
+        </button>
+      }
+      form={
+        editing ? (
+          <form onSubmit={submit} className="flex flex-col gap-2.5">
+            <textarea
+              id="login-origins"
+              rows={3}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="https://movie.example.com"
+              value={value}
+              onChange={(event) => {
+                setValue(event.target.value)
+                setInvalid(false)
+              }}
+              aria-invalid={invalid}
+              className="w-full rounded-lg border border-line bg-glass p-3 font-mono text-base mouse:text-sm"
+            />
+            {invalid && (
+              <p role="alert" className="text-danger">
+                {t('loginOriginsInvalid')}
+              </p>
+            )}
+            <FormActions>
+              <button
+                type="submit"
+                className={adminButtonLightClass}
+                disabled={save.isPending || current === origins.join('\n')}
+              >
+                {t('save')}
+              </button>
+              <button
+                type="button"
+                className={adminButtonClass}
+                disabled={save.isPending}
+                onClick={() => setEditing(false)}
+              >
+                {t('cancel')}
+              </button>
+            </FormActions>
+          </form>
+        ) : null
+      }
+    />
+  )
 }
 
 function SiteOriginRow({ settings }: { settings: InstanceSettings }) {

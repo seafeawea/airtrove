@@ -141,7 +141,7 @@ function createAuth(
     baseURL: config.appOrigin,
     basePath: '/auth',
     secret: config.authSecret,
-    trustedOrigins: [config.appOrigin],
+    trustedOrigins: [config.appOrigin, ...(config.loginOrigins ?? [])],
     database: drizzleAdapter(db, { provider: 'sqlite', schema: { user, session, account, verification, passkey } }),
     databaseHooks: {
       session: {

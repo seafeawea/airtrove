@@ -45,6 +45,34 @@ async function derivedAuthSecret(testEnv: RawEnv, origin: string): Promise<strin
 }
 
 describe('Admin › Instance', () => {
+  it('allows exact login origins and revokes them when cleared', async () => {
+    const main = 'https://app.test'
+    const alias = 'https://movie.app.test'
+    const testEnv = rawEnv({ PUBLIC_APP_ORIGIN: main })
+    const cookie = await adminCookie(await derivedAuthSecret(testEnv, main))
+    const setOrigins = (loginOrigins: string[]) =>
+      call(testEnv, main, '/api/instance-settings', cookie, { method: 'PATCH', body: JSON.stringify({ loginOrigins }) })
+    const login = (origin: string) =>
+      call(testEnv, origin, '/auth/sign-in/email', '', {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'user@app.test', password: 'test-password' }),
+      })
+    expect((await login(alias)).status).toBe(403)
+    for (const bad of ['https://*.app.test', 'https://movie.app.test/path', 'http://movie.app.test']) {
+      expect((await setOrigins([bad])).status).toBe(422)
+    }
+    expect(await (await setOrigins([alias, `${alias}/`])).json()).toMatchObject({
+      loginOrigins: [alias],
+      site: { origin: main },
+    })
+    expect((await login(alias)).status).toBe(401)
+    expect((await login(main)).status).toBe(401)
+    expect((await login(`${alias}.example`)).status).toBe(403)
+    expect((await setOrigins([])).status).toBe(200)
+    expect((await login(alias)).status).toBe(403)
+  })
+
   it('takes the first administrator’s origin until an administrator changes it [spec: instance/site-origin-changed]', async () => {
     const testEnv = rawEnv({})
     const cookie = await adminCookie(await derivedAuthSecret(testEnv, 'https://stray.app.test'))

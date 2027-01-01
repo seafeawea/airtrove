@@ -2772,6 +2772,11 @@ const resources = {
       siteOriginTitle: '站点地址',
       siteOriginLead: '成员访问本实例使用的地址。账号、通行密钥和各类链接都基于它。',
       siteOriginLabel: '站点地址',
+      loginOriginsTitle: '其他登录地址',
+      loginOriginsEdit: '管理登录地址',
+      loginOriginsHelp:
+        '仅添加你控制并已绑定到本站的 HTTPS 地址，每行一个。各地址可使用同一账号密码，需分别登录。通行密钥和站点链接使用主地址。',
+      loginOriginsInvalid: '最多 20 个 HTTPS 地址，每行一个，仅填写协议、域名和可选端口。',
       siteOriginPlaceholder: 'https://airtrove.example',
       siteOriginFromEnvironment: '由环境变量 PUBLIC_APP_ORIGIN 设置，删除该变量后才能在这里修改。',
       siteOriginUnknown: '还没有记录站点地址：保存一个，或者下一次访问时自动使用访问的地址。',
@@ -5961,6 +5966,11 @@ const resources = {
       siteOriginTitle: 'Site address',
       siteOriginLead: 'The address members reach this instance at. Accounts, passkeys and links are built on it.',
       siteOriginLabel: 'Site address',
+      loginOriginsTitle: 'Additional login addresses',
+      loginOriginsEdit: 'Manage login addresses',
+      loginOriginsHelp:
+        'Enter one HTTPS address per line. Only add domains you control and have connected to this site. Sign in separately with the same email and password. Passkeys and site links use the main address.',
+      loginOriginsInvalid: 'Enter up to 20 HTTPS addresses, one per line, with only a hostname and optional port.',
       siteOriginPlaceholder: 'https://airtrove.example',
       siteOriginFromEnvironment:
         'Set by the PUBLIC_APP_ORIGIN environment variable. Remove the variable to change it here.',

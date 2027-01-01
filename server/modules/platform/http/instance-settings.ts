@@ -16,6 +16,7 @@ import type { PlatformEnv } from './env'
 const patchSchema = z
   .object({
     siteOrigin: z.string().trim().min(1).max(500).optional(),
+    loginOrigins: z.array(z.string().trim().min(1).max(500)).max(20).optional(),
     mailFrom: z.string().trim().max(320).nullable().optional(),
     trakt: z
       .object({ clientId: z.string().trim().min(1).max(200), clientSecret: z.string().trim().max(200).optional() })
@@ -57,6 +58,7 @@ export function registerInstanceSettingsRoutes(routes: Hono<PlatformEnv>) {
 
 function view(c: Context<PlatformEnv>, origin: string | undefined, settings: RuntimeSettings): InstanceSettings {
   return {
+    loginOrigins: settings.loginOrigins ?? [],
     site: {
       origin: origin ?? null,
       source: origin ? (c.env.siteOriginSource === 'environment' ? 'environment' : 'setting') : null,

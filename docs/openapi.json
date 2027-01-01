@@ -46359,6 +46359,14 @@
           "pauseLimitMinutes"
         ],
         "properties": {
+          "loginOrigins": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
           "site": {
             "type": "object",
             "additionalProperties": false,
@@ -46460,6 +46468,14 @@
           "siteOrigin": {
             "type": "string",
             "format": "uri"
+          },
+          "loginOrigins": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "format": "uri"
+            }
           },
           "mailFrom": {
             "type": [
