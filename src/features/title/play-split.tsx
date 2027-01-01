@@ -51,7 +51,7 @@ export function PlaySplit({
   label?: string
 }) {
   const { t } = useTranslation()
-  const intent = useVideoIntent(version.id)
+  const intent = useVideoIntent(version.id, playback?.positionSeconds)
   const preferences = usePlayerPreferences()
   const setDefault = useSetDefaultPlayer()
   const player = effectivePlayer(preferences.data?.defaultPlayer, webPlayable)

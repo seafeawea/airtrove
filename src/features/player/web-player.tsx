@@ -1122,7 +1122,7 @@ function PlayerSurface({
             share={share}
             buffered={buffered}
             live={Boolean(live)}
-            framePreview={!live && !mpv && !hls}
+            framePreview={!line && !live && !mpv && !hls}
             marks={[intro?.end ?? null, nextAt ?? null]}
             onSeek={seekTo}
           />

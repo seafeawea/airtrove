@@ -1,6 +1,8 @@
 import base64
 import http.client
 import json
+import os
+import sys
 import queue
 import re
 import ssl
@@ -10,6 +12,10 @@ from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import blocks
+
+CACHE = blocks.Cache(os.environ["CACHE_DIRECTORY"]) if os.environ.get("CACHE_DIRECTORY") else None
 WORKER = "airtrove.xzszqgjs.workers.dev"
 TLS = ssl.create_default_context()
 SLOTS = threading.BoundedSemaphore(12)
@@ -150,9 +156,90 @@ def stream(response, output):
         raise errors[0]
 
 
+def fetch_block(dest, lo, hi, size, tag):
+    host, path = dest
+    conn, response = request(host, "GET", path, {"Range": f"bytes={lo}-{hi}", "If-Match": tag})
+    try:
+        if (response.status != 206 or response.getheader("ETag") != tag
+                or response.getheader("Content-Range") != f"bytes {lo}-{hi}/{size}"
+                or response.getheader("Content-Encoding", "identity") != "identity"):
+            raise ValueError("unverified range")
+        body = response.read(hi - lo + 1)
+        release(conn, response)
+        return body
+    except Exception:
+        conn.close()
+        raise
+
+
+def cached_source(ticket, dest, response):
+    if response.status != 200:
+        return None
+    payload = base64.urlsafe_b64decode(ticket.split(".")[0] + "===")
+    claims = json.loads(payload)
+    tag = response.getheader("ETag")
+    size = int(response.getheader("Content-Length") or "0")
+    key = blocks.identity(claims, dest[0], tag, size)
+    if not key or time.time() * 1000 >= claims["exp"]:
+        return None
+    return blocks.Source(CACHE, key, size, tag, lambda *args: fetch_block(dest, *args))
+
+
 class Video(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def try_cache(self, ticket, dest, part, resolve_ms):
+        # Recheck access and the version on every request, including disk hits.
+        before = time.monotonic()
+        conn, head = request(dest[0], "HEAD", dest[1])
+        try:
+            source = cached_source(ticket, dest, head)
+            head.read()
+        finally:
+            release(conn, head)
+        if source is None:
+            return False
+        start, end = blocks.bounds(part, source.size)
+        if start > end:
+            self.committed = True
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{source.size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+        checked = time.monotonic()
+        state = "validated"
+        if self.command == "GET":
+            first, state = source.block(start // blocks.BLOCK)
+        else:
+            hint = self.headers.get("X-Airtrove-Resume", "")
+            if re.fullmatch(r"[0-9]{1,6}", hint) and head.getheader("Content-Type", "").startswith("video/mp4"):
+                source.warm(int(hint))
+        elapsed = (time.monotonic() - checked) * 1000
+        self.committed = True
+        self.send_response(206 if part else 200)
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("ETag", source.tag)
+        self.send_header("X-Airtrove-Cache", state)
+        if part:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{source.size}")
+        self.common_headers(head, resolve_ms, (checked - before) * 1000, elapsed)
+        if self.command == "GET":
+            source.send(self.wfile, start, end, first)
+        return True
+
+    def common_headers(self, response, resolve_ms, drive_ms, block_ms=0):
+        mime = response.getheader("Content-Type", "").split(";")[0]
+        self.send_header("Content-Type", mime if re.fullmatch(r"video/[\w.+-]+", mime) else "application/octet-stream")
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Airtrove-Video", "sg-vps")
+        self.send_header("Server-Timing", f"sg_resolve;dur={resolve_ms:.1f}, sg_drive;dur={drive_ms:.1f}, sg_block;dur={block_ms:.1f}")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
 
     def do_HEAD(self):
         self.do_GET()
@@ -166,7 +253,7 @@ class Video(BaseHTTPRequestHandler):
             return self.send_error(416)
         if not SLOTS.acquire(False):
             return self.send_error(503)
-        started = False
+        self.committed = False
         conn = None
         try:
             self.connection.settimeout(30)
@@ -178,6 +265,13 @@ class Video(BaseHTTPRequestHandler):
                 resolve_ms += (resolved - before) * 1000
                 if not dest:
                     return self.send_error(403)
+                if CACHE and not refresh:
+                    try:
+                        if self.try_cache(match.group(1), dest, part, resolve_ms):
+                            return
+                    except (OSError, ValueError, http.client.HTTPException):
+                        if self.committed:
+                            raise
                 host, path = dest
                 conn, response = request(host, self.command, path, {"Range": part} if part else {})
                 drive_ms += (time.monotonic() - resolved) * 1000
@@ -192,16 +286,8 @@ class Video(BaseHTTPRequestHandler):
                 value = response.getheader(key)
                 if value:
                     self.send_header(key, value)
-            mime = response.getheader("Content-Type", "").split(";")[0]
-            self.send_header("Content-Type", mime if re.fullmatch(r"video/[\w.+-]+", mime) else "application/octet-stream")
-            self.send_header("Cache-Control", "private, no-store")
-            self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("X-Airtrove-Video", "sg-vps")
-            self.send_header("Server-Timing", f"sg_resolve;dur={resolve_ms:.1f}, sg_drive;dur={drive_ms:.1f}")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.end_headers()
-            started = True
+            self.common_headers(response, resolve_ms, drive_ms)
+            self.committed = True
             if self.command == "GET":
                 stream(response, self.wfile)
             else:
@@ -209,7 +295,7 @@ class Video(BaseHTTPRequestHandler):
             release(conn, response)
             conn = None
         except (OSError, ValueError, http.client.HTTPException):
-            if not started:
+            if not self.committed:
                 self.send_error(502)
         finally:
             if conn:

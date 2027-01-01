@@ -241,16 +241,17 @@ describe('web player', () => {
           url: new URL(request.url).searchParams.get('prepare') === '1' ? url : undefined,
         }),
       ),
-      http.head(url, () => {
-        warm()
+      http.head(url, ({ request }) => {
+        warm(request.headers.get('X-Airtrove-Resume'))
         return new HttpResponse(null)
       }),
     )
     renderApp(`/movies/${DUNE}`, { role: 'user' })
-    const play = await screen.findByRole('link', { name: /Resume|Play$/ })
+    const play = await screen.findByRole('link', { name: /Resume/ })
     fireEvent.pointerEnter(play)
     fireEvent.focus(play)
     await waitFor(() => expect(warm).toHaveBeenCalledTimes(1))
+    expect(warm).toHaveBeenCalledWith('300')
     fireEvent.click(play)
     const video = await screen.findByLabelText('Dune: Part Two', { selector: 'video' })
     expect(video.getAttribute('src')).toBe(`${url}#t=300`)

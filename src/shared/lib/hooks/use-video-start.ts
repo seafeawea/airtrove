@@ -1,7 +1,7 @@
 import { buildTmdbMediaKey } from '@shared/media-key'
 import type { ContinueWatchingItem } from '@shared/types/shelf'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useAuth } from '@/app/providers/auth'
 import { getSeasonAvailability, getTitleAvailability } from '@/shared/api'
 import { apiRequest } from '@/shared/api/client'
@@ -19,8 +19,12 @@ export function prefersSingapore(userId: string) {
 }
 
 export const preparedKey = (userId: string, fileId: string) => ['prepared-sg', userId, fileId] as const
-export function useVideoIntent(target: ContinueWatchingItem | string) {
+export function useVideoIntent(target: ContinueWatchingItem | string, position = 0) {
   const client = useQueryClient()
+  const latest = useRef({ target, position })
+  useEffect(() => {
+    latest.current = { target, position }
+  }, [target, position])
   const { user } = useAuth()
   async function prepare() {
     if (!prefersSingapore(user.id) || inJellyfinDesktop()) return
@@ -62,9 +66,16 @@ export function useVideoIntent(target: ContinueWatchingItem | string) {
           { signal },
         )
         if (!route.available || !route.url || !/^\/sg-video\/[\w-]+\.[\w-]{43}$/.test(route.url)) return null
-        // Warm the relay's ticket cache without fetching video bytes or blocking navigation.
+        // Only the VPS reads the index and keyframe blocks. No body reaches the browser.
+        const at =
+          typeof target === 'string'
+            ? latest.current.target === target
+              ? latest.current.position
+              : position
+            : target.positionSeconds
         void fetch(route.url, {
           method: 'HEAD',
+          headers: { 'X-Airtrove-Resume': String(Math.max(0, Math.floor(at))) },
           credentials: 'omit',
           redirect: 'error',
           referrerPolicy: 'no-referrer',
