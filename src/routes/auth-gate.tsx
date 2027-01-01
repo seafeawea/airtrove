@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Navigate, Outlet, useLocation } from 'react-router'
 import { FullPageLoading } from '@/app/app-shell/full-page-loading'
@@ -14,6 +15,7 @@ import {
   SetupPage,
 } from '@/features/auth/auth-pages'
 import { useSession } from '@/shared/lib/identity'
+import { videoCache } from '@/shared/lib/video-cache'
 import { Button } from '@/shared/ui/button'
 import { Card } from '@/shared/ui/card'
 
@@ -24,6 +26,10 @@ export function AuthGate() {
   const location = useLocation()
   const session = useSession()
   useSwipeGuard()
+  const owner = session.data?.user?.id
+  useEffect(() => {
+    if (session.isSuccess) void videoCache('session', owner ?? null)
+  }, [session.isSuccess, owner])
   if (session.isPending) return <FullPageLoading />
   if (session.isError) {
     return (

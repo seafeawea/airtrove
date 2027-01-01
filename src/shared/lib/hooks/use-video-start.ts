@@ -9,14 +9,7 @@ import { episodePlay } from '@/shared/lib/episode-play'
 import { inJellyfinDesktop } from '@/shared/lib/jellyfin-desktop'
 import { queryKeys } from '@/shared/lib/query-keys'
 import { titleAction } from '@/shared/lib/title-action'
-
-export function prefersSingapore(userId: string) {
-  try {
-    return localStorage.getItem(`airtrove.video-route.${userId}`) === 'sg'
-  } catch {
-    return false
-  }
-}
+import { compareRoutes, routePreference } from '@/shared/lib/video-route'
 
 export const preparedKey = (userId: string, fileId: string) => ['prepared-sg', userId, fileId] as const
 export function useVideoIntent(target: ContinueWatchingItem | string, position = 0) {
@@ -27,7 +20,8 @@ export function useVideoIntent(target: ContinueWatchingItem | string, position =
   }, [target, position])
   const { user } = useAuth()
   async function prepare() {
-    if (!prefersSingapore(user.id) || inJellyfinDesktop()) return
+    const mode = routePreference(user.id)
+    if (mode === '' || inJellyfinDesktop()) return
     let fileId: string
     if (typeof target === 'string') fileId = target
     else {
@@ -66,7 +60,8 @@ export function useVideoIntent(target: ContinueWatchingItem | string, position =
           { signal },
         )
         if (!route.available || !route.url || !/^\/sg-video\/[\w-]+\.[\w-]{43}$/.test(route.url)) return null
-        // Only the VPS reads the index and keyframe blocks. No body reaches the browser.
+        if (mode === 'auto') void compareRoutes(user.id, fileId, route.url)
+        // Warm the MP4 index and resume blocks independently of any route probes.
         const at =
           typeof target === 'string'
             ? latest.current.target === target

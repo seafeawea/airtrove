@@ -13,6 +13,7 @@ import { useInterfaceLanguageChoice } from '@/shared/lib/hooks/use-interface-lan
 import { sessionQueryKey, signOut } from '@/shared/lib/identity'
 import { type ThemePreference, useThemePreference } from '@/shared/lib/theme'
 import { cn } from '@/shared/lib/utils'
+import { videoCache } from '@/shared/lib/video-cache'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/shared/ui/field'
@@ -35,8 +36,51 @@ export function AccountSettings() {
       <DisplayLanguageRow />
       <PasswordRow />
       <PasskeysRow />
+      <VideoCacheRow />
       <DevicesRow />
     </SettingsCard>
+  )
+}
+
+function VideoCacheRow() {
+  const { t } = useTranslation()
+  const info = useQuery({ queryKey: ['video-cache'], queryFn: () => videoCache('status'), staleTime: 0 })
+  const change = useMutation({
+    mutationFn: (action: 'clear' | 'enable' | 'disable') => videoCache(action),
+    onSuccess: (result) => {
+      if (!result) toast.error(t('tryAgain'))
+      void info.refetch()
+    },
+  })
+  if (!info.data) return null
+  const { enabled, blocks } = info.data
+  return (
+    <Row
+      icon={<MonitorSmartphone />}
+      title={t('videoCacheTitle')}
+      actions={
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className={settingsButtonClassName}
+            disabled={change.isPending}
+            onClick={() => change.mutate(enabled ? 'disable' : 'enable')}
+          >
+            {t(enabled ? 'videoCacheDisable' : 'videoCacheEnable')}
+          </button>
+          <button
+            type="button"
+            className={settingsButtonClassName}
+            disabled={change.isPending || !blocks}
+            onClick={() => change.mutate('clear')}
+          >
+            {t('videoCacheClear')}
+          </button>
+        </div>
+      }
+    >
+      {t(enabled ? 'videoCacheSize' : 'videoCacheOff', { count: blocks })}
+    </Row>
   )
 }
 

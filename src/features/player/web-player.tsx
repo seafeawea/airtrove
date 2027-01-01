@@ -44,6 +44,7 @@ import {
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -56,11 +57,19 @@ import { apiRequest } from '@/shared/api/client'
 import { usePlayAddress } from '@/shared/lib/hooks/use-availability-queries'
 import { useLeaveBack } from '@/shared/lib/hooks/use-leave-back'
 import { useEmbeddedTracks } from '@/shared/lib/hooks/use-playback-queries'
-import { prefersSingapore, preparedKey, type Startup } from '@/shared/lib/hooks/use-video-start'
+import { preparedKey, type Startup } from '@/shared/lib/hooks/use-video-start'
 import { inJellyfinDesktop } from '@/shared/lib/jellyfin-desktop'
 import { formatClock } from '@/shared/lib/players'
 import { queryKeys } from '@/shared/lib/query-keys'
 import { cn } from '@/shared/lib/utils'
+import {
+  bestRoute,
+  compareRoutes,
+  type Line,
+  type Preference,
+  recordRoute,
+  routePreference,
+} from '@/shared/lib/video-route'
 import { MpvVideo } from './mpv-video'
 import {
   addedSeconds,
@@ -215,9 +224,9 @@ function PlayerSurface({
   const mpv = Boolean(fileId) && inJellyfinDesktop()
   const { user } = useAuth()
   const preference = `airtrove.video-route.${user.id}`
-  const [line, setLine] = useState(() => {
-    return fileId && !mpv && prefersSingapore(user.id) ? 'sg' : ''
-  })
+  const [mode, setMode] = useState<Preference>(() => (fileId && !mpv ? routePreference(user.id) : ''))
+  const [line, setLine] = useState<Line>(() => (mode === 'auto' ? bestRoute(user.id) : mode))
+  const autoChanged = useRef(false)
   // Freeze the source at mount: a late prefetch must not restart playback.
   const [prepared, setPrepared] = useState(() => {
     if (!fileId || !line) return null
@@ -811,7 +820,75 @@ function PlayerSurface({
     if (next && !nextDismissed) goNext()
   }
 
-  function switchLine(value: string, fallback = false) {
+  const canRelay = Boolean(prepared || sgAvailable)
+  const startedAt = useRef<number | null>(null)
+  useEffect(() => {
+    if (
+      mode !== 'auto' ||
+      !canRelay ||
+      !fileId ||
+      !['movie.seafeawea.party', 'test2.seafeawea.party'].includes(location.hostname)
+    )
+      return
+    void compareRoutes(user.id, fileId, prepared ?? `${originalSrc}${originalSrc.includes('?') ? '&' : '?'}line=sg`)
+  }, [mode, canRelay, fileId, originalSrc, prepared, user.id])
+  function chooseRoute(value: Preference) {
+    setMode(value)
+    autoChanged.current = false
+    setFellBack(false)
+    try {
+      localStorage.setItem(preference, value)
+    } catch {}
+    switchLine(value === 'auto' ? bestRoute(user.id) : value)
+  }
+
+  function autoRecover() {
+    if (mode !== 'auto' || !canRelay || autoChanged.current || hls || mpv) return false
+    autoChanged.current = true
+    recordRoute(user.id, line, 30000, true)
+    startup?.('auto-switch')
+    switchLine(line ? '' : 'sg', true)
+    return true
+  }
+
+  // A completed comparison may rescue a slow startup, but never restart a playing video.
+  const considerProbe = useEffectEvent(() => {
+    const video = videoRef.current
+    if (
+      mode !== 'auto' ||
+      autoChanged.current ||
+      !canRelay ||
+      !video ||
+      video.readyState !== 0 ||
+      hls ||
+      mpv ||
+      video.error
+    )
+      return
+    const better = bestRoute(user.id)
+    if (better !== line) {
+      autoChanged.current = true
+      switchLine(better, true)
+    }
+  })
+  useEffect(() => {
+    if (mode !== 'auto' || !canRelay || !firstLoad) return
+    const timer = setTimeout(considerProbe, 3500)
+    return () => clearTimeout(timer)
+  }, [mode, canRelay, firstLoad])
+  const recoverStall = useEffectEvent(() => {
+    const video = videoRef.current
+    if (!video || video.ended || video.error || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) return
+    if (video.paused && video.readyState >= HTMLMediaElement.HAVE_METADATA) return
+    autoRecover()
+  })
+  useEffect(() => {
+    if (mode !== 'auto' || !canRelay || !waiting || hls || mpv || failed || autoChanged.current) return
+    const timer = setTimeout(recoverStall, firstLoad ? 10000 : 6500)
+    return () => clearTimeout(timer)
+  }, [mode, canRelay, waiting, hls, mpv, failed, firstLoad])
+
+  function switchLine(value: Line, fallback = false) {
     if (line === value) return
     const video = videoRef.current
     resumeLine.current ??= {
@@ -820,14 +897,9 @@ function PlayerSurface({
     }
     setSwitched(true)
     setPrepared(null)
-    setFellBack(fallback)
+    setFellBack(fallback && !value)
     store.dismissError()
     setLine(value)
-    if (!fallback) {
-      try {
-        localStorage.setItem(preference, value)
-      } catch {}
-    }
   }
 
   function restoreLine(event: SyntheticEvent<HTMLVideoElement>) {
@@ -850,7 +922,8 @@ function PlayerSurface({
       setPrepared(null)
       return
     }
-    if (line && !hls) {
+    if (autoRecover()) return
+    if (line && !hls && mode !== 'auto') {
       startup?.('direct-fallback')
       switchLine('', true)
       return
@@ -968,14 +1041,22 @@ function PlayerSurface({
         <Video
           {...mediaProps}
           src={videoSrc}
-          onLoadStart={() => startup?.(prepared ? 'sg-prepared' : line ? 'sg-request' : 'direct-request')}
+          onLoadStart={() => {
+            startedAt.current = performance.now()
+            startup?.(prepared ? 'sg-prepared' : line ? 'sg-request' : 'direct-request')
+          }}
           onLoadedMetadata={(event) => {
             startup?.('metadata')
             restoreLine(event)
           }}
           onSeeked={() => startup?.('seeked')}
           onCanPlay={() => startup?.('canplay')}
-          onPlaying={() => startup?.('playing')}
+          onPlaying={() => {
+            startup?.('playing')
+            if (canRelay && startedAt.current !== null)
+              recordRoute(user.id, line, performance.now() - startedAt.current)
+            startedAt.current = null
+          }}
           onError={playHlsInstead}
         />
       )}
@@ -1093,9 +1174,12 @@ function PlayerSurface({
               <select
                 aria-label={t('relayLine')}
                 className="max-w-[42%] truncate rounded-md bg-shade/80 px-2 py-1 text-base text-ink mouse:text-xs"
-                value={line}
-                onChange={(event) => switchLine(event.target.value)}
+                value={mode === 'auto' ? 'auto' : line}
+                onChange={(event) => chooseRoute(event.target.value as Preference)}
               >
+                <option value="auto">
+                  {mode === 'auto' ? t(line ? 'relayAutoSG' : 'relayAutoDirect') : t('relayAuto')}
+                </option>
                 <option value="">{t('relayDirect')}</option>
                 <option value="sg">{t('relaySingapore')}</option>
               </select>

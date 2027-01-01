@@ -4,6 +4,8 @@ import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 import { authClient } from '@/shared/lib/auth-client'
 import { applyAccountLanguage } from '@/shared/lib/interface-language'
+import { videoCache } from '@/shared/lib/video-cache'
+import { clearRouteHistory } from '@/shared/lib/video-route'
 
 export interface SessionUser {
   id: string
@@ -131,5 +133,9 @@ export async function acceptInvitation(token: string, password: string) {
 
 export async function signOut(): Promise<void> {
   const { error } = await authClient.signOut()
+  if (!error) {
+    clearRouteHistory()
+    await videoCache('session', null)
+  }
   if (error) throw new AuthRequestError(error.status, error.code)
 }

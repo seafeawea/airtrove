@@ -5,6 +5,7 @@ import type { MediaFileTech, MediaVersion, SeasonAvailability } from '@shared/ty
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { HttpResponse, http } from 'msw'
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { clearRouteHistory } from '@/shared/lib/video-route'
 import { server } from '@/test/msw'
 import { noAvailability, renderApp } from '@/test/render-app'
 
@@ -218,6 +219,7 @@ beforeAll(() => {
 })
 
 afterEach(() => {
+  clearRouteHistory()
   vi.restoreAllMocks()
   vi.useRealTimers()
   media.duration = 6000
@@ -287,6 +289,29 @@ describe('web player', () => {
       release()
     }
   })
+  it('switches once in automatic mode without losing the playhead or changing the preference', async () => {
+    serveFilm({})
+    const key = 'airtrove.video-route.user-1'
+    localStorage.setItem(key, 'auto')
+    onTestFinished(() => localStorage.removeItem(key))
+    server.use(http.get('/api/media-files/:id/sg-route', () => HttpResponse.json({ available: true })))
+    renderApp(`/watch/movie/${DUNE}`, { role: 'user' })
+    const select = await screen.findByLabelText('Playback route')
+    const video = screen.getByLabelText('Dune: Part Two', { selector: 'video' }) as HTMLVideoElement
+    expect(select).toHaveValue('auto')
+    fireEvent.loadedMetadata(video)
+    video.currentTime = 57
+    fireEvent.timeUpdate(video)
+    fireEvent.error(video)
+    expect(video.getAttribute('src')).toBe('/api/media-files/f-1080/stream?line=sg')
+    expect(localStorage.getItem(key)).toBe('auto')
+    video.currentTime = 0
+    fireEvent.loadedMetadata(video)
+    expect(video.currentTime).toBe(57)
+    fireEvent.error(video)
+    expect(video.getAttribute('src')).toBe('/api/media-files/f-1080/stream?line=sg')
+  })
+
   it('switches OneDrive lines at the current time and returns to direct playback on error', async () => {
     const reports = serveFilm({ workerOrigin: 'https://airtrove.xzszqgjs.workers.dev' })
     server.use(http.get('/api/media-files/:id/sg-route', () => HttpResponse.json({ available: true })))
