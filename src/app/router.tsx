@@ -3,7 +3,6 @@ import { createBrowserRouter, Navigate, type RouteObject, useParams } from 'reac
 import { AuthenticatedShell } from '@/app/app-shell/authenticated-shell'
 import { pageHeaderRoute } from '@/app/app-shell/types'
 import { useAuth } from '@/app/providers/auth'
-import { AccelerationPage } from '@/routes/acceleration'
 import { BackgroundTasksPage } from '@/routes/admin-background-tasks'
 import { AdminNotificationsPage } from '@/routes/admin-notifications'
 import { AdminOverviewPage } from '@/routes/admin-overview'
@@ -321,15 +320,6 @@ export const appRoutes: RouteObject[] = [
             element: (
               <AdminRoute>
                 <BackgroundTasksPage />
-              </AdminRoute>
-            ),
-          },
-          {
-            path: 'admin/acceleration',
-            handle: pageHeaderRoute,
-            element: (
-              <AdminRoute>
-                <AccelerationPage />
               </AdminRoute>
             ),
           },

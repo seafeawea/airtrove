@@ -13,7 +13,6 @@ import {
   ListTodo,
   Monitor,
   Music,
-  Route,
   Search,
   Server,
   Tag,
@@ -81,7 +80,6 @@ export const navigationGroups: NavigationGroup[] = [
       { labelKey: 'navAdminNotifications', icon: Bell, to: '/admin/notifications' },
       { labelKey: 'navAdminBackgroundTasks', icon: ListTodo, to: '/admin/background-tasks' },
       { labelKey: 'navAdminSite', icon: Globe, to: '/admin/site' },
-      { labelKey: 'navAcceleration', icon: Route, to: '/admin/acceleration' },
     ],
   },
 ]

@@ -3,7 +3,6 @@ import { createDeps, resolveRuntimeEnv } from '@server/composition'
 import { DownloaderHub } from '@server/durable-objects/downloader-hub'
 import { DriveRelay } from '@server/durable-objects/drive-relay'
 import { LiveHub } from '@server/durable-objects/live-hub'
-import { StreamRelay } from '@server/durable-objects/stream-relay'
 import type { Env, RawEnv } from '@server/env'
 import { jobHandlers } from '@server/job-handlers'
 import { MetadataPendingError } from '@server/kernel/errors'
@@ -16,17 +15,13 @@ import { fulfilRequest, type RequestFulfilmentMessage } from '@server/modules/re
 import { continueTrace } from '@server/observability/trace'
 import { isJellyfinPath, jellyfinApp, jellyfinWebResponse } from './jellyfin'
 
-export { DownloaderHub, DriveRelay, LiveHub, StreamRelay }
+export { DownloaderHub, DriveRelay, LiveHub }
 
 type QueueMessage = JobMessage | DownloadReconciliationMessage | RequestFulfilmentMessage | NotificationDeliveryMessage
 
 export default {
   async fetch(request: Request, env: RawEnv, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
-    if (url.pathname === '/api/stream-relay/connect') {
-      if (request.headers.get('Upgrade') !== 'websocket') return new Response(null, { status: 404 })
-      return env.STREAM_RELAY.getByName('shared').fetch('https://relay/connect', { headers: request.headers })
-    }
     if (
       url.pathname === '/api' ||
       url.pathname.startsWith('/api/') ||
