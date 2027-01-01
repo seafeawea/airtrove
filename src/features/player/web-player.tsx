@@ -60,6 +60,8 @@ import { queryKeys } from '@/shared/lib/query-keys'
 import { cn } from '@/shared/lib/utils'
 import { MpvVideo } from './mpv-video'
 import {
+  addedSeconds,
+  bufferedAhead,
   bufferedShares,
   clampShare,
   commandForKey,
@@ -98,6 +100,7 @@ export interface EpisodeEntry {
 
 interface WebPlayerProps {
   src: string
+  sizeBytes?: number
   fileId?: string | null
   title: string
   subtitle?: string
@@ -180,6 +183,7 @@ export function WebPlayer(props: WebPlayerProps) {
 
 function PlayerSurface({
   src,
+  sizeBytes,
   title,
   subtitle,
   poster,
@@ -277,33 +281,50 @@ function PlayerSurface({
   useEffect(() => {
     if (mediaDuration > 0) position.current = { time, duration: mediaDuration }
   }, [time, mediaDuration])
+  const reporting = useRef(false)
+  const pendingEvent = useRef<(() => void) | null>(null)
   const report = useCallback(
-    (stopped: boolean, keepalive = false) => {
+    (event: 'tick' | 'pause' | 'exit' | 'ended') => {
+      const stopped = event === 'exit' || event === 'ended'
+      const keepalive = event === 'exit'
+      if (event === 'tick' && reporting.current) return
       const { currentTime, duration: length, ended } = store.state
       if (length > 0) position.current = { time: ended ? length : currentTime, duration: length }
       const { time: at, duration: known } = position.current
       if (!playbackTitle || !resumed.current || !Number.isFinite(at) || at <= 0) return
-      void reportPlayback(
-        playbackTitle,
-        { positionSeconds: at, durationSeconds: Number.isFinite(known) ? known : null, stopped },
-        { keepalive },
-      ).catch(() => undefined)
+      const send = () => {
+        reporting.current = true
+        void reportPlayback(
+          playbackTitle,
+          { positionSeconds: at, durationSeconds: Number.isFinite(known) ? known : null, stopped },
+          { keepalive },
+        )
+          .catch(() => undefined)
+          .finally(() => {
+            reporting.current = false
+            const nextEvent = pendingEvent.current
+            pendingEvent.current = null
+            nextEvent?.()
+          })
+      }
+      if (reporting.current) pendingEvent.current = send
+      else send()
     },
     [playbackTitle, store],
   )
 
   useEffect(() => {
     if (!playing) return
-    const timer = window.setInterval(() => report(false), REPORT_INTERVAL_MS)
+    const timer = window.setInterval(() => report('tick'), REPORT_INTERVAL_MS)
     return () => window.clearInterval(timer)
   }, [playing, report])
 
   useEffect(() => {
-    const onHide = () => report(true, true)
+    const onHide = () => report('exit')
     window.addEventListener('pagehide', onHide)
     return () => {
       window.removeEventListener('pagehide', onHide)
-      report(true, true)
+      report('exit')
       void queryClient.invalidateQueries({ queryKey: queryKeys.playback.root })
       void queryClient.invalidateQueries({ queryKey: queryKeys.library.root })
     }
@@ -630,7 +651,7 @@ function PlayerSurface({
 
   const goNext = useCallback(() => {
     if (!next) return
-    report(true, true)
+    report('exit')
     navigate(next.href, { replace: true })
   }, [next, navigate, report])
 
@@ -737,7 +758,7 @@ function PlayerSurface({
   }, [mediaDuration, playback, store])
 
   const onEnded = () => {
-    report(true)
+    report('ended')
     if (next && !nextDismissed) goNext()
   }
 
@@ -816,7 +837,7 @@ function PlayerSurface({
       !browserDrawsCues &&
         '[&::-webkit-media-text-track-display-backdrop]:bg-transparent [&::-webkit-media-text-track-display]:invisible [&::cue]:bg-transparent [&::cue]:text-transparent',
     ),
-    onPause: () => report(false),
+    onPause: () => report('pause'),
     onEnded,
     children: subtitleTrackElements,
   }
@@ -840,7 +861,7 @@ function PlayerSurface({
             poster={poster ?? undefined}
             aria-label={subtitle ? `${title} · ${subtitle}` : title}
             className="absolute inset-0 size-full object-contain [&::cue]:bg-transparent [&::cue]:text-transparent [html.mpv-video_&]:invisible"
-            onPause={() => report(false)}
+            onPause={() => report('pause')}
             onEnded={onEnded}
           >
             {subtitleTrackElements}
@@ -964,6 +985,14 @@ function PlayerSurface({
           data-interactive
           className="absolute inset-x-0 bottom-0 pb-[max(22px,var(--safe-bottom))] pr-[max(1rem,var(--safe-right))] pl-[max(1rem,var(--safe-left))] sm:pr-[max(1.75rem,var(--safe-right))] sm:pl-[max(1.75rem,var(--safe-left))]"
         >
+          {!mpv && !failed && (
+            <StreamStats
+              key={hls ? 'hls' : src}
+              videoRef={videoRef}
+              sizeBytes={hls ? undefined : sizeBytes}
+              ahead={bufferedAhead(bufferedRanges, time)}
+            />
+          )}
           <ScrubBar
             src={src}
             duration={duration}
@@ -1393,6 +1422,69 @@ function ScrubBar({
           </span>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+function StreamStats({
+  videoRef,
+  sizeBytes,
+  ahead,
+}: {
+  videoRef: RefObject<HTMLVideoElement | null>
+  sizeBytes?: number
+  ahead: number
+}) {
+  const { t } = useTranslation()
+  const [speed, setSpeed] = useState<number | null>(null)
+  useEffect(() => {
+    if (!sizeBytes || sizeBytes <= 0) return
+    const video = videoRef.current
+    if (!video) return
+    function snapshot(media: HTMLVideoElement) {
+      const ranges = media.buffered
+      return {
+        at: performance.now(),
+        ranges: Array.from({ length: ranges.length }, (_, i) => [ranges.start(i), ranges.end(i)] as const),
+      }
+    }
+    let samples = [snapshot(video)]
+    const reset = () => {
+      samples = [snapshot(video)]
+      setSpeed(null)
+    }
+    video.addEventListener('seeking', reset)
+    video.addEventListener('emptied', reset)
+    const timer = window.setInterval(() => {
+      const first = samples[0]
+      const last = snapshot(video)
+      const elapsed = (last.at - first.at) / 1000
+      if (video.seeking || elapsed > 6 || !Number.isFinite(video.duration) || video.duration <= 0) {
+        reset()
+        return
+      }
+      if (elapsed <= 0) return
+      const growth = addedSeconds(first.ranges, last.ranges)
+      setSpeed((growth * sizeBytes) / video.duration / elapsed)
+      samples = [...samples.slice(-2), last]
+    }, 1000)
+    return () => {
+      window.clearInterval(timer)
+      video.removeEventListener('seeking', reset)
+      video.removeEventListener('emptied', reset)
+    }
+  }, [videoRef, sizeBytes])
+
+  const rate =
+    speed === null ? '—' : speed >= 1e6 ? `${(speed / 1e6).toFixed(2)} MB/s` : `${Math.round(speed / 1000)} KB/s`
+  return (
+    <div className="pointer-events-none flex justify-end text-xs font-medium tabular-nums">
+      <span className="inline-flex items-center gap-1.5 rounded-md bg-shade/65 px-2 py-1">
+        <Download className="size-3.5" aria-hidden="true" />
+        {t('playerEstimatedSpeed', { rate })}
+        <span aria-hidden="true">·</span>
+        {t('playerBufferedAhead', { seconds: ahead.toFixed(1) })}
+      </span>
     </div>
   )
 }

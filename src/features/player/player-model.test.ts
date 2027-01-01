@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  addedSeconds,
+  bufferedAhead,
   bufferedShares,
   commandForKey,
   inIntro,
@@ -14,6 +16,17 @@ const key = (value: string, modifiers: Partial<KeyboardEvent> = {}) =>
   commandForKey({ key: value, metaKey: false, ctrlKey: false, altKey: false, ...modifiers })
 
 describe('player model', () => {
+  it('counts only contiguous buffer ahead and excludes evictions and cached ranges from speed', () => {
+    const ranges = [
+      [0, 10],
+      [20, 30],
+    ] as const
+    expect(bufferedAhead(ranges, 8.5)).toBe(1.5)
+    expect(bufferedAhead(ranges, 12)).toBe(0)
+    expect(addedSeconds(ranges, [[5, 32]])).toBe(12)
+    expect(addedSeconds(ranges, [[20, 30]])).toBe(0)
+  })
+
   it("maps the player's keys to its commands [spec: playback/keyboard]", () => {
     expect([' ', 'k', 'K'].map((value) => key(value))).toEqual(Array(3).fill({ type: 'toggle-play' }))
     expect(key('ArrowLeft')).toEqual({ type: 'seek-by', seconds: -10 })

@@ -1,6 +1,6 @@
 import { buildTmdbMediaKey } from '@shared/media-key'
 import { ArrowLeft } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router'
 import { getTmdbLanguage } from '@/app/i18n'
@@ -27,7 +27,8 @@ export function WatchMoviePage() {
   const action = availability.data ? titleAction(availability.data, searchParams.get('file')) : null
   const downloadId = action?.kind === 'playNow' ? action.download.id : null
   const downloadFiles = useDownloadFiles(downloadId)
-  const playback = usePlayback(valid && action ? { kind: 'movie', tmdbId } : null)
+  const playbackTitle = useMemo(() => ({ kind: 'movie', tmdbId }) as const, [tmdbId])
+  const playback = usePlayback(valid && action ? playbackTitle : null)
   const subtitles = useFileSubtitles(action?.kind === 'play' ? action.version.id : null)
   const title = details.data?.title ?? ''
   const backHref = `/movies/${tmdbId}`
@@ -43,10 +44,11 @@ export function WatchMoviePage() {
           key={action.version.links.stream}
           src={action.version.links.stream}
           fileId={action.version.id}
+          sizeBytes={action.version.sizeBytes}
           title={title || action.version.fileName}
           poster={poster}
           logo={logo}
-          playbackTitle={{ kind: 'movie', tmdbId }}
+          playbackTitle={playbackTitle}
           playback={playback.data ?? null}
           subtitles={subtitles.data ?? []}
           subtitlesLoading={subtitles.isLoading}
@@ -61,10 +63,11 @@ export function WatchMoviePage() {
         <WebPlayer
           key={file.links.stream}
           src={file.links.stream}
+          sizeBytes={file.sizeBytes}
           title={title || file.path}
           poster={poster}
           logo={logo}
-          playbackTitle={{ kind: 'movie', tmdbId }}
+          playbackTitle={playbackTitle}
           playback={playback.data ?? null}
           subtitles={[]}
           live={{ progress: action.progress }}
@@ -127,7 +130,10 @@ export function WatchEpisodePage() {
     valid && season.data && nextInSeason === null ? seasonNumber + 1 : null,
   )
   const nextSeasonFirst = nextInSeason === null ? nextPlayableEpisode(nextSeason.data, -1) : null
-  const playbackTitle = valid ? ({ kind: 'episode', tmdbId, seasonNumber, episodeNumber } as const) : null
+  const playbackTitle = useMemo(
+    () => (valid ? ({ kind: 'episode', tmdbId, seasonNumber, episodeNumber } as const) : null),
+    [valid, tmdbId, seasonNumber, episodeNumber],
+  )
   const playback = usePlayback(playsOnWeb(play) ? playbackTitle : null)
   const subtitles = useFileSubtitles(play.kind === 'play' ? play.version.id : null)
 
@@ -176,6 +182,7 @@ export function WatchEpisodePage() {
         key={src}
         src={src}
         fileId={play.kind === 'play' ? play.version.id : null}
+        sizeBytes={play.kind === 'play' ? play.version.sizeBytes : undefined}
         title={seriesTitle}
         subtitle={subtitle}
         poster={poster}

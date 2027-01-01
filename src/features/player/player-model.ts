@@ -3,7 +3,25 @@ import type { PlaybackSegment } from '@shared/types/shelf'
 export const SEEK_STEP_SECONDS = 10
 export const NEXT_UP_LEAD_SECONDS = 30
 export const NEXT_UP_COUNTDOWN_SECONDS = 8
-export const REPORT_INTERVAL_MS = 10_000
+export const REPORT_INTERVAL_MS = 30_000
+
+type Ranges = ReadonlyArray<readonly [number, number]>
+
+export function bufferedAhead(ranges: Ranges, time: number) {
+  const range = ranges.find(([start, end]) => start <= time && time < end)
+  return range ? range[1] - time : 0
+}
+
+export function addedSeconds(before: Ranges, after: Ranges) {
+  let added = 0
+  for (const [start, end] of after) {
+    added += end - start
+    for (const [a, b] of before) {
+      added -= Math.max(0, Math.min(end, b) - Math.max(start, a))
+    }
+  }
+  return Math.max(0, added)
+}
 
 export type PlayerCommand =
   | { type: 'toggle-play' }

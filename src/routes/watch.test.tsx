@@ -217,6 +217,25 @@ afterEach(() => {
 })
 
 describe('web player', () => {
+  it('reports every 30 seconds and skips ticks while saving progress', async () => {
+    const reports = serveFilm({ playback: { positionSeconds: 30, durationSeconds: 6000, tracked: true } })
+    const intervals = vi.spyOn(window, 'setInterval')
+    renderApp(`/watch/movie/${DUNE}`, { role: 'user' })
+    const video = (await screen.findByLabelText('Dune: Part Two', { selector: 'video' })) as HTMLVideoElement
+    fireEvent(video, new Event('loadedmetadata'))
+    await act(() => video.play())
+    fireEvent(video, new Event('timeupdate'))
+    expect(video.currentTime).toBe(30)
+    const tick = intervals.mock.calls.filter(([, delay]) => delay === 30_000).at(-1)?.[0]
+    if (typeof tick !== 'function') throw new Error('Missing progress timer')
+    tick()
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    tick()
+    fireEvent.keyDown(window, { key: 'ArrowRight' })
+    act(() => video.pause())
+    await waitFor(() => expect(reports.map((r) => r.positionSeconds)).toEqual([30, 50]))
+  })
+
   it('plays full screen with tracks, a scrub preview and keyboard control [spec: playback/web-player]', async () => {
     const reports = serveFilm({ subtitles: [subtitle('sub-zh', 'zh', '简体中文', true)] })
     renderApp(`/watch/movie/${DUNE}?file=f-1080`, { role: 'user' })
@@ -307,6 +326,8 @@ describe('web player', () => {
       value: { length: 1, start: () => 0, end: () => 1200 },
     })
     fireEvent(video, new Event('progress'))
+    expect(await screen.findByText(/1200\.0 s buffered/)).toBeInTheDocument()
+    expect(screen.getByText(/Est\. speed/)).toBeInTheDocument()
     const scrub = screen.getByRole('slider', { name: 'Playback position' })
     await waitFor(() => expect(scrub.querySelector('[style*="width: 20%"]')).toHaveClass('bg-in-flight/55'))
     vi.spyOn(scrub, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 22))
