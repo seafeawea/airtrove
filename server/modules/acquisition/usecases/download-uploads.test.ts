@@ -25,6 +25,7 @@ import {
   openDownloadUploadChallenge,
   submitDownloadManifest,
 } from './download-uploads'
+import { relayUploadPart } from './upload-relay'
 
 const getBook = vi.hoisted(() => vi.fn())
 const published: DomainEvent[] = []
@@ -78,6 +79,7 @@ async function createUploadDeps() {
     stage: 'downloading',
     downloadedBytes: 100,
     storageUploadedBytes: 0,
+    checkedBytes: null,
     totalBytes: 100,
     downloadBps: 0,
     storageUploadBps: 0,
@@ -258,6 +260,113 @@ describe('download upload usecases', () => {
     })
     return entry
   }
+
+  it.each([
+    ['apac-se', 8, undefined],
+    ['apac-se', 9, 'sequential'],
+    ['airtrove', 8, 'sequential'],
+    ['direct', 8, 'sequential'],
+  ] as const)('[spec: upload-lines/fallback] %s with %i MiB parts', async (route, size, mode) => {
+    const { deps, storage, storageGateway } = await createUploadDeps()
+    storage.kind = 'aliyundrive'
+    storage.credentialsEncrypted = await encryptConnectorPayload(SECRET, {
+      clientId: 'app',
+      clientSecret: 'secret',
+      refreshToken: 'refresh',
+    })
+    storage.options.uploadRoute = route
+    deps.storageGateways = {
+      aliyundrive: {
+        ...storageGateway,
+        listFiles: vi.fn(),
+        locateUpload: vi.fn(),
+        uploadMode: 'sequential',
+        createMultipartUpload: async () => ({ providerUploadId: 'session' }),
+      },
+    }
+    const open = vi.fn(async () => new Response(null, { status: 204 }))
+    deps.driveRelay = () => open as typeof fetch
+    const { upload } = await submitOne(deps, {
+      sizeBytes: 40 * 1024 * 1024,
+      partSizeBytes: size * 1024 * 1024,
+      claims: { ...claims, resourceUrl: 'https://app.test/api' } as typeof claims,
+    })
+    expect(upload.uploadMode).toBe(mode)
+    expect(open).toHaveBeenCalledTimes(mode ? 0 : 1)
+  })
+
+  it('[spec: upload-lines/route] seals initial and renewed grants for the line selected at upload creation', async () => {
+    const { deps, storage, storageGateway } = await createUploadDeps()
+    storage.kind = 'aliyundrive'
+    storage.credentialsEncrypted = await encryptConnectorPayload(SECRET, {
+      clientId: 'app',
+      clientSecret: 'secret',
+      refreshToken: 'refresh',
+    })
+    const part = {
+      partNumber: 1,
+      url: 'https://drive.test/path?key=private',
+      method: 'PUT' as const,
+      expiresAt: Date.now() + 300000,
+      headers: { Authorization: 'provider-secret' },
+    }
+    deps.storageGateways = {
+      aliyundrive: {
+        ...storageGateway,
+        listFiles: vi.fn(),
+        locateUpload: vi.fn(),
+        createMultipartUpload: async () => ({ providerUploadId: 'session', initialParts: [part] }),
+      },
+    }
+    const scope = { ...claims, resourceUrl: 'https://app.test/api' }
+    storage.options.uploadRoute = 'apac-se'
+    const { upload } = await submitOne(deps, { claims: scope })
+    storage.options.uploadRoute = 'direct'
+    const renewed = await createDownloadUploadPartGrants(deps, SECRET, scope, scope.downloadId, upload.id, [2])
+    const send = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      expect(await new Response(init?.body).bytes()).toHaveLength(50)
+      return new Response(null, { headers: { ETag: '"accepted"' } })
+    })
+    deps.driveRelay = vi.fn(() => send as typeof fetch)
+    vi.stubGlobal(
+      'FixedLengthStream',
+      class extends TransformStream {
+        constructor(length: number) {
+          super()
+          expect(length).toBe(50)
+        }
+      },
+    )
+    try {
+      for (const grant of [upload.parts![0], renewed.grants[0]]) {
+        expect(grant.url).toBe(
+          `${scope.resourceUrl}/downloads/download-1/uploads/${upload.id}/parts/${grant.partNumber}`,
+        )
+        expect(JSON.stringify(grant)).not.toMatch(/private|provider-secret/)
+        const request = {
+          downloadId: scope.downloadId,
+          uploadId: upload.id,
+          partNumber: grant.partNumber,
+          token: grant.headers!.Authorization.slice(12),
+          body: new Response(new Uint8Array(50)).body!,
+          size: 50,
+        }
+        await expect(relayUploadPart(deps, SECRET, { ...request, size: 51 })).rejects.toBeInstanceOf(
+          UploadTokenScopeMismatchError,
+        )
+        await expect(relayUploadPart(deps, SECRET, request)).resolves.toBe('"accepted"')
+      }
+      expect(deps.driveRelay).toHaveBeenCalledWith('apac-se', expect.objectContaining({ part: 2 }))
+      expect(send).toHaveBeenNthCalledWith(
+        1,
+        part.url,
+        expect.objectContaining({ headers: part.headers, method: 'PUT', redirect: 'manual' }),
+      )
+      expect(send).toHaveBeenNthCalledWith(2, 'https://s3.example.test/media/part/2', expect.anything())
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   async function withDrive(kind: '115' | 'baidu', gateway: Partial<StorageGateway>) {
     const { deps, storage, storageGateway, getDownload } = await createUploadDeps()
@@ -1090,6 +1199,34 @@ describe('download upload usecases', () => {
 
     const { upload } = await submitOne(deps)
     expect(upload.objectKey).toBe('media/Movies/Sintel (2010) [tmdbid-1]/Sintel (2010).mkv')
+  })
+
+  it('[spec: downloads/tasks/archive/fake-film-refused] fails a fake with both lengths and stores it once an administrator accepts it', async () => {
+    const { deps, getDownload, setDownload, storageGateway } = await createUploadDeps()
+    Object.assign(deps, {
+      mediaSourcesRepo: { findEnabled: async () => null },
+      metadataCloud: { baseUrl: () => 'https://tmdb.example.test', providers: async () => ['tmdb'] },
+      mediaProvider: {
+        details: async () => ({ title: 'Sintel', releaseYear: '2010', aliases: [], runtimeMinutes: 151 }),
+      },
+    })
+    const submit = () =>
+      submitDownloadManifest(deps, SECRET, claims, {
+        downloadId: 'download-1',
+        files: [{ path: 'Sintel.2010.mkv', sizeBytes: 100, fileIdx: 0, durationMs: 1_452_962 }],
+      })
+
+    await expect(submit()).rejects.toBeInstanceOf(NoMatchingFilesError)
+    expect(storageGateway.createMultipartUpload).not.toHaveBeenCalled()
+    expect(getDownload()).toMatchObject({
+      status: 'failed',
+      error:
+        'The video runs 24 minutes, but the film runs 151, so it is probably a fake (/problems/no-matching-files).',
+      leftOutFiles: [{ path: 'Sintel.2010.mkv', reason: 'far-shorter-than-film', fileMinutes: 24, filmMinutes: 151 }],
+    })
+
+    setDownload({ status: 'running', spec: { ...getDownload().spec, acceptsShortFilm: true } })
+    expect(await submit()).toHaveLength(1)
   })
 
   function manifest(deps: Deps, ...paths: string[]) {

@@ -24,7 +24,8 @@ export function LibraryFiles({ title }: { title: LibraryTitle }) {
         aria-label={label}
         title={label}
         onClick={() => setOpen(true)}
-        className="absolute top-2 right-11 grid size-8 place-items-center rounded-full bg-shade/65 text-white backdrop-blur-sm hover:bg-shade/90"
+        data-theme="dark"
+        className="absolute top-2 right-11 grid size-8 place-items-center rounded-full bg-shade/65 text-ink backdrop-blur-sm hover:bg-shade/90"
       >
         <Ellipsis className="size-5" />
       </button>

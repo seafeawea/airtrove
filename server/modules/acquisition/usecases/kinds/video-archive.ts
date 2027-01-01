@@ -11,6 +11,7 @@ import {
   extensionOf,
   type Identified,
   nameKey,
+  type Refusal,
   stemOf,
 } from '../archive'
 
@@ -20,6 +21,7 @@ export interface Film {
   tmdbId: number
   titles: string[]
   releaseTitle?: string | null
+  runtimeMinutes?: number | null
 }
 
 export interface Series {
@@ -36,6 +38,7 @@ export function filmWork(film: Film): ArchiveWork & Film {
     kind: 'movie',
     ...film,
     accept: ['video'],
+    isLengthChecked: isLengthChecked(film),
     duplicates: 'keep-first',
     identify(files, directories) {
       const results: Identified[] = []
@@ -61,7 +64,11 @@ export function filmWork(film: Film): ArchiveWork & Film {
     },
     check(placed) {
       const main = placed[0]
-      return main && namesAnotherFilm(film, main.file.path) ? 'names-another-work' : null
+      if (main && namesAnotherFilm(film, main.file.path)) return { reason: 'names-another-work' }
+      return farShorterThanFilm(
+        film,
+        placed.map(({ file }) => file),
+      )
     },
   }
 }
@@ -117,6 +124,25 @@ function partOf(path: string): number | null {
     if (part) return Number(part[1])
   }
   return null
+}
+
+const SHORTEST_CHECKED_MINUTES = 40
+
+function isLengthChecked({ runtimeMinutes }: Film): boolean {
+  return Boolean(runtimeMinutes && runtimeMinutes >= SHORTEST_CHECKED_MINUTES)
+}
+
+// [spec: downloads/tasks/archive/fake-film-refused]
+function farShorterThanFilm({ runtimeMinutes }: Film, files: ArchiveCandidate[]): Refusal | null {
+  if (!runtimeMinutes || runtimeMinutes < SHORTEST_CHECKED_MINUTES || !files.length) return null
+  let lengthMs = 0
+  for (const { durationMs } of files) {
+    if (!durationMs) return null
+    lengthMs += durationMs
+  }
+  return lengthMs < (runtimeMinutes * 60_000) / 2
+    ? { reason: 'far-shorter-than-film', fileMinutes: Math.round(lengthMs / 60_000), filmMinutes: runtimeMinutes }
+    : null
 }
 
 function namesAnotherFilm(film: Film, path: string): boolean {

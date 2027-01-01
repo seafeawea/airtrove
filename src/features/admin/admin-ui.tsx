@@ -10,6 +10,7 @@ import { SidebarButton } from '@/app/app-shell/sidebar-drawer'
 import { TopBar } from '@/app/app-shell/top-bar'
 import { TopbarActions } from '@/app/app-shell/topbar-actions'
 import { dateLocale } from '@/features/requests/request-status'
+import { formatSize } from '@/shared/lib/format-size'
 import { cn } from '@/shared/lib/utils'
 
 dayjs.extend(relativeTime)
@@ -149,6 +150,14 @@ export const CAPACITY_KINDS = [
   { key: 'unidentified', className: 'bg-kind-other' },
 ] as const
 
+function capacitySegments(usage: StorageUsage | undefined) {
+  const other = Math.max(0, storageCapacity(usage).usedBytes - contentBytes(usage))
+  return [
+    ...CAPACITY_KINDS.map(({ key, className }) => ({ key, className, bytes: usage?.byKind[key] ?? 0 })),
+    { key: 'other', className: 'bg-ink/50', bytes: other },
+  ].filter(({ bytes }) => bytes > 0)
+}
+
 export const NEARLY_FULL_RATIO = 0.9
 
 function contentBytes(usage: StorageUsage | undefined): number {
@@ -161,6 +170,7 @@ export interface StorageCapacity {
   freeBytes: number | null
   ratio: number | null
   nearlyFull: boolean
+  overQuota: boolean
 }
 
 export function storageCapacity(usage: StorageUsage | undefined): StorageCapacity {
@@ -174,78 +184,46 @@ export function storageCapacity(usage: StorageUsage | undefined): StorageCapacit
     freeBytes: totalBytes === null ? null : Math.max(0, totalBytes - usedBytes),
     ratio,
     nearlyFull: ratio !== null && ratio >= NEARLY_FULL_RATIO,
+    overQuota: totalBytes !== null && usedBytes > totalBytes,
   }
 }
 
 export function CapacityBar({ usage, className }: { usage: StorageUsage | undefined; className?: string }) {
   const { t } = useTranslation()
-  const capacity = storageCapacity(usage)
-  const content = contentBytes(usage)
-  const scale = Math.max(capacity.totalBytes ?? 0, content)
-  const label = CAPACITY_KINDS.filter(({ key }) => (usage?.byKind[key] ?? 0) > 0)
-    .map(({ key }) => `${t(`capacityKind_${key}`)} ${formatSize(usage?.byKind[key] ?? 0)}`)
-    .join(', ')
+  const segments = capacitySegments(usage)
+  const scale = Math.max(
+    storageCapacity(usage).totalBytes ?? 0,
+    segments.reduce((sum, { bytes }) => sum + bytes, 0),
+  )
+  const label = segments.map(({ key, bytes }) => `${t(`capacityKind_${key}`)} ${formatSize(bytes)}`).join(', ')
   return (
     <div
       role="img"
       aria-label={label || t('capacityEmpty')}
       className={cn('flex h-2.5 overflow-hidden rounded-[5px] bg-glass', className)}
     >
-      {scale > 0
-        ? CAPACITY_KINDS.map(({ key, className: color }) => {
-            const bytes = usage?.byKind[key] ?? 0
-            if (bytes <= 0) return null
-            return <i key={key} className={cn('block h-full', color)} style={{ width: `${(bytes / scale) * 100}%` }} />
-          })
-        : null}
-    </div>
-  )
-}
-
-export function CapacityLegend({ usage, sizes = false }: { usage?: StorageUsage; sizes?: boolean }) {
-  const { t } = useTranslation()
-  const kinds = sizes ? CAPACITY_KINDS.filter(({ key }) => (usage?.byKind[key] ?? 0) > 0) : CAPACITY_KINDS
-  if (kinds.length === 0) return null
-  return (
-    <div className="mt-2.5 flex flex-wrap gap-4 text-[12px] text-ink-3">
-      {kinds.map(({ key, className }) => (
-        <span key={key} className="inline-flex items-center gap-1.5">
-          <i className={cn('inline-block size-2 rounded-[2px]', className)} aria-hidden="true" />
-          {t(`capacityKind_${key}`)}
-          {sizes ? <span className="tabular-nums">{formatSize(usage?.byKind[key] ?? 0)}</span> : null}
-        </span>
+      {segments.map(({ key, className: color, bytes }) => (
+        <i key={key} className={cn('block h-full min-w-[2px]', color)} style={{ width: `${(bytes / scale) * 100}%` }} />
       ))}
     </div>
   )
 }
 
-const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'] as const
-
-function sizeUnit(bytes: number): number {
-  let unit = 0
-  while (unit < SIZE_UNITS.length - 1 && bytes >= 1024 ** (unit + 1)) unit += 1
-  return unit
-}
-
-function sizeAmount(bytes: number, unit: number): string {
-  const value = bytes / 1024 ** unit
-  const digits = unit === 0 || value >= 100 ? 0 : value >= 1 ? 1 : 2
-  return Number(value.toFixed(digits)).toLocaleString('en-US', { maximumFractionDigits: digits })
-}
-
-export function formatSize(bytes: number): string {
-  const unit = sizeUnit(Math.max(0, bytes))
-  return `${sizeAmount(Math.max(0, bytes), unit)} ${SIZE_UNITS[unit]}`
-}
-
-export function formatSizeLike(bytes: number, like: number): string {
-  const unit = sizeUnit(Math.max(0, like))
-  return `${sizeAmount(Math.max(0, bytes), unit)} ${SIZE_UNITS[unit]}`
-}
-
-export function formatSizeOf(used: number, total: number): string {
-  const unit = sizeUnit(total)
-  return `${sizeAmount(Math.max(0, used), unit)} / ${sizeAmount(total, unit)} ${SIZE_UNITS[unit]}`
+export function CapacityLegend({ usage }: { usage: StorageUsage | undefined }) {
+  const { t } = useTranslation()
+  const segments = capacitySegments(usage)
+  if (segments.length === 0) return null
+  return (
+    <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-ink-3">
+      {segments.map(({ key, className, bytes }) => (
+        <span key={key} className="inline-flex items-center gap-1.5">
+          <i className={cn('inline-block size-2 rounded-[2px]', className)} aria-hidden="true" />
+          {t(`capacityKind_${key}`)}
+          <span className="text-ink-2 tabular-nums">{formatSize(bytes)}</span>
+        </span>
+      ))}
+    </div>
+  )
 }
 
 export function formatTraffic(bytes: number): string {
@@ -257,10 +235,6 @@ export function formatTraffic(bytes: number): string {
     unit += 1
   }
   return `${Number.isInteger(value) ? value : value.toFixed(1)} ${units[unit]}`
-}
-
-export function formatSpeed(bytesPerSecond: number): string {
-  return `${formatSize(bytesPerSecond)}/s`
 }
 
 export function spokenDay(value: string, t: Translate, language: string): string {

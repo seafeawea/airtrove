@@ -214,6 +214,7 @@ export interface IndexedTitle {
 export interface MediaFilesRepo {
   list(query: MediaFileQuery & { page: number; pageSize: number }): Promise<{ items: MediaFileRecord[]; total: number }>
   get(id: string): Promise<MediaFileRecord | null>
+  largestIn(storageId: string): Promise<{ objectKey: string } | null>
   listByTitles(
     mediaType: MediaFileMediaType,
     tmdbIds: readonly number[],
@@ -285,6 +286,7 @@ export interface MusicLibraryRepo {
   }): Promise<{ rows: MusicLibraryTrackRow[]; total: number }>
   albumGenres(): Promise<string[]>
   heldAlbumKeys(albumKeys: readonly string[]): Promise<string[]>
+  heldSongKeys(albumKey: string, songKeys: readonly string[]): Promise<string[]>
   albumTrackItems(albumKey: string): Promise<{ albumItemId: string; items: AlbumTrackItem[] } | null>
   alignAlbumTracks(albumItemId: string, albumId: string, items: readonly AlignedTrackItem[]): Promise<void>
 }

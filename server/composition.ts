@@ -17,6 +17,7 @@ import {
   forgetMember as forgetDownloadsMember,
   forgetRequester,
   lookedUpHashesTried,
+  rememberRefusedRelease,
   savedFileRejected,
   type TitleCardRead,
 } from './modules/acquisition'
@@ -36,6 +37,7 @@ import {
 } from './modules/library'
 import {
   createJellyfinAuth,
+  createJellyfinDisplayPath,
   createJellyfinLyrics,
   createJellyfinMusicGenres,
   createJellyfinPlayTargetFetch,
@@ -146,6 +148,7 @@ export function eventSubscribers(deps: AppDeps, credentialsSecret: () => string)
     ),
     on(fileRemoved, 'requests.reopen-request-of-removed-file', (removed) => reopenRequestOfRemovedFile(deps, removed)),
     on(downloadCompleted, 'requests.settle-request', (download) => settleRequestForDownload(deps, download)),
+    on(downloadFailed, 'acquisition.remember-refused-release', (download) => rememberRefusedRelease(deps, download)),
     on(downloadFailed, 'requests.notify-download-failed', (download) => notifyDownloadFailed(deps, download)),
     on(downloadFailed, 'requests.retry-refused-download', (download) => retryRefusedDownload(deps, download)),
     on(downloaderConnected, 'requests.resume-without-downloader', () => resumeRequestsWithoutDownloader(deps)),
@@ -296,7 +299,7 @@ export function createDeps(env: Env, trace?: TraceContext, defer?: AppDeps['defe
     ...shelf,
     subtitleProviders: createSubtitleProviders(),
     subtitleTranslator: openAiCompatibleTranslator,
-    ...createStorage(db, secretSealer),
+    ...createStorage(db, secretSealer, env.DRIVE_RELAY),
     zpanOAuth: createZpanOAuth(),
     googleDriveOAuth: createGoogleDriveOAuth(),
     oneDriveOAuth: createOneDriveOAuth(),
@@ -366,6 +369,7 @@ export async function createJellyfinDeps(env: Env): Promise<JellyfinDeps> {
     musicGenres: () => createJellyfinMusicGenres(deps, readResourceConfig(env).appOrigin),
     lyrics: createJellyfinLyrics(deps, storageCredentialsSecret(env)),
     fetchPlayTarget: createJellyfinPlayTargetFetch(deps),
+    displayPath: createJellyfinDisplayPath(deps),
   }
 }
 

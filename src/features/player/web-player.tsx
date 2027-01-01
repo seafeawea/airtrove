@@ -1559,7 +1559,7 @@ function TracksPanel({
               <button
                 key={step}
                 type="button"
-                className="min-h-10 rounded-lg bg-glass text-[13px] font-semibold tabular-nums hover:bg-white/15"
+                className="min-h-10 rounded-lg bg-glass text-[13px] font-semibold tabular-nums hover:bg-ink/15"
                 onClick={() => onOffset(offsetTenths + step)}
               >
                 {t(step < 0 ? 'playerOffsetEarlier' : 'playerOffsetLater', { seconds: Math.abs(step) / 10 })}

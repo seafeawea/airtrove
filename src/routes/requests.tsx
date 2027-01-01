@@ -10,6 +10,7 @@ import {
   Clock3,
   Disc3,
   Download,
+  FileCheck,
   Film,
   Hourglass,
   Inbox,
@@ -19,6 +20,7 @@ import {
   Search,
   Trash2,
   Tv,
+  Upload,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -41,15 +43,17 @@ import {
   shortDay,
 } from '@/features/requests/request-status'
 import { FilterBar, Segments } from '@/features/title/films-chrome'
+import { formatSizeOf, formatSpeed } from '@/shared/lib/format-size'
 import {
   type MyRequestTab,
   myRequestTabFilters,
   myRequestTabs,
   requestProgress,
+  requestTransfer,
   useRemoveRequest,
   useRequests,
 } from '@/shared/lib/hooks/use-request-queries'
-import { cn, formatBytes } from '@/shared/lib/utils'
+import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
@@ -231,8 +235,8 @@ function stageBadge(request: RequestSummary, t: (key: string, options?: Record<s
       return badge(CircleAlert, t('requestBadgeFailed'), 'danger')
     case 'downloading': {
       const progress = requestProgress(request)
-      const label = progress === null ? t('requestBadgeArriving') : `${t('requestBadgeArriving')} ${progress}%`
-      return badge(Download, label, 'in-flight')
+      const { Icon, label } = TRANSFER_BADGE[requestTransfer(request)?.stage ?? 'downloading']
+      return badge(Icon, progress === null ? t(label) : `${t(label)} ${progress}%`, 'in-flight')
     }
     case 'filing':
       return badge(Download, t('requestBadgeFiling'), 'in-flight')
@@ -242,6 +246,12 @@ function stageBadge(request: RequestSummary, t: (key: string, options?: Record<s
       return badge(Ban, t('requestBadgeRejected'), 'danger')
   }
 }
+
+const TRANSFER_BADGE = {
+  downloading: { Icon: Download, label: 'requestBadgeArriving' },
+  checking: { Icon: FileCheck, label: 'requestBadgeChecking' },
+  uploading: { Icon: Upload, label: 'requestBadgeUploading' },
+} as const
 
 const TONE_TEXT: Record<Tone, string> = {
   ready: 'text-ready',
@@ -295,9 +305,10 @@ function requestDetail(
     case 'failed':
       return one(fulfilmentReason(request, t))
     case 'downloading': {
-      const download = request.download
-      if (!download?.totalBytes) return one(requested)
-      return one(`${formatBytes(download.downloadedBytes)} / ${formatBytes(download.totalBytes)}`)
+      const transfer = requestTransfer(request)
+      if (!transfer?.totalBytes) return one(requested)
+      const moved = formatSizeOf(transfer.movedBytes, transfer.totalBytes)
+      return one(transfer.bps > 0 ? `${moved} · ${formatSpeed(transfer.bps)}` : moved)
     }
     case 'filing':
     case 'completed':

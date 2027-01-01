@@ -96,6 +96,8 @@ describe('resource OpenAPI contract', () => {
         '/storages/onedrive/callback',
         '/storages/aliyundrive/callback',
         '/downloaders/joins',
+        '/invitations/codes',
+        '/invitations/codes/{id}',
         '/play-addresses/{ticket}/hls/{part}',
       ].sort(),
     )

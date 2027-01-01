@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { MetadataAddonRecord } from '../ports'
 import { addonSources, isOn, servedByAirMeta, toAddon } from './addon-state'
@@ -47,7 +47,7 @@ describe('outside sources are seen on Admin › Metadata › Sources before they
     const files = useCasesAndRoutes()
     expect(files.length).toBeGreaterThan(100)
     const offenders = files
-      .map((path) => relative(SERVER, path))
+      .map((path) => relative(SERVER, path).split(sep).join('/'))
       .filter((path) => !allowed.has(path))
       .filter((path) => /metadataCloud\??\.(baseUrl|providers|batch)\(/.test(readFileSync(join(SERVER, path), 'utf8')))
     expect(offenders).toEqual([])

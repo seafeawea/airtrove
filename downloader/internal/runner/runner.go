@@ -39,6 +39,7 @@ type DirectUploader interface {
 type Config struct {
 	DownloadDir   string
 	Scope         string
+	InstanceURL   string
 	Version       string
 	PartSizeBytes int64
 	Logger        *slog.Logger
@@ -52,11 +53,14 @@ type Config struct {
 	OnReleased   func(downloadID, reason string)
 	ClaimTimeout time.Duration
 	Gate         *Gate
+
+	ProgressInterval time.Duration
 }
 
 const (
-	defaultClaimTimeout = 30 * time.Second
-	keptStoppedTasks    = 100
+	defaultClaimTimeout     = 30 * time.Second
+	defaultProgressInterval = 10 * time.Second
+	keptStoppedTasks        = 100
 )
 
 type TaskEnd struct {
@@ -168,6 +172,7 @@ type Runner struct {
 	sender   Sender
 	logger   *slog.Logger
 
+	probe         sync.Mutex
 	mu            sync.Mutex
 	active        map[string]*activeTask
 	paused        map[string]*pausedTask
@@ -196,6 +201,9 @@ func New(cfg Config, eng DownloadEngine, up DirectUploader) *Runner {
 	}
 	if cfg.ClaimTimeout <= 0 {
 		cfg.ClaimTimeout = defaultClaimTimeout
+	}
+	if cfg.ProgressInterval <= 0 {
+		cfg.ProgressInterval = defaultProgressInterval
 	}
 	r := &Runner{
 		cfg:           cfg,
@@ -739,8 +747,30 @@ func (r *Runner) execute(ctx context.Context, assign protocol.TaskAssign, state 
 	return false
 }
 
+// [spec: downloads/tasks/progress/check-reported]
+func (r *Runner) checkProgress(ctx context.Context, assign protocol.TaskAssign, totalBytes int64) func(int64) {
+	var checked int64
+	var sentAt time.Time
+	return func(n int64) {
+		checked += n
+		now := time.Now()
+		if now.Sub(sentAt) < r.cfg.ProgressInterval {
+			return
+		}
+		sentAt = now
+		r.emitProgress(ctx, aria2.Progress{
+			DownloadID:      assign.DownloadID,
+			Stage:           protocol.DownloadProgressAirtroveStageDownloading,
+			CompletedLength: totalBytes,
+			TotalLength:     totalBytes,
+			Checking:        true,
+			Checked:         checked,
+		})
+	}
+}
+
 // [spec: storages/aliyundrive-rapid-upload]
-func (r *Runner) proveContent(ctx context.Context, assign protocol.TaskAssign, local map[string]string, sets hashSets, files []protocol.ManifestFile) (string, error) {
+func (r *Runner) proveContent(ctx context.Context, assign protocol.TaskAssign, local map[string]string, sets hashSets, files []protocol.ManifestFile, onRead func(int64)) (string, error) {
 	if assign.UploadChallengeURL == "" {
 		return "", nil
 	}
@@ -748,16 +778,17 @@ func (r *Runner) proveContent(ctx context.Context, assign protocol.TaskAssign, l
 	if err != nil || challenge == nil {
 		return "", err
 	}
+	onRead(0)
 	for i := range files {
 		if len(challenge.Algorithms) > 0 {
-			hashes, err := uploader.DriveDigests(ctx, local[files[i].Path], files[i].SizeBytes, challenge, sets[files[i].Path])
+			hashes, err := uploader.DriveDigests(ctx, local[files[i].Path], files[i].SizeBytes, challenge, sets[files[i].Path], onRead)
 			if err != nil {
 				return "", err
 			}
 			files[i].Digests = hashes
 			continue
 		}
-		hash, err := uploader.HashForChallenge(local[files[i].Path], files[i].SizeBytes, challenge.Seed, sets[files[i].Path])
+		hash, err := uploader.HashForChallenge(local[files[i].Path], files[i].SizeBytes, challenge.Seed, sets[files[i].Path], onRead)
 		if err != nil {
 			return "", err
 		}
@@ -786,7 +817,7 @@ func (r *Runner) archive(ctx context.Context, assign protocol.TaskAssign, upload
 	}
 	sets := r.newHashSets(assign, files)
 	defer r.reportHashes(assign, result.InfoHash, files, sets)
-	ticket, err := r.proveContent(ctx, assign, local, sets, files)
+	ticket, err := r.proveContent(ctx, assign, local, sets, files, r.checkProgress(ctx, assign, result.TotalBytes))
 	if err != nil {
 		return err
 	}

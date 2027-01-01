@@ -13,9 +13,11 @@ import {
   FOLDER_STORAGE_KINDS,
   isCookieCloudPrimaryDrive,
   isDeviceDrive,
+  PLAYBACK_ROUTES,
   STORAGE_KINDS,
   type StorageChoice,
   type StorageSummary,
+  UPLOAD_ROUTES,
 } from '@shared/types/storage'
 import { type Context, Hono } from 'hono'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
@@ -400,6 +402,8 @@ const patchStorageSchema = z
     forcePathStyle: z.boolean().optional(),
     isDefault: z.boolean().optional(),
     isEnabled: z.boolean().optional(),
+    uploadRoute: z.enum(UPLOAD_ROUTES).optional(),
+    playbackRoute: z.enum(PLAYBACK_ROUTES).optional(),
     credentials: credentialsSchema.partial().nullable().optional(),
   })
   .strict()

@@ -60,7 +60,7 @@ Feature: Storages
   Scenario: A node uploads one part after another to a storage that accepts parts only in order
     Given a storage, such as Aliyun Drive, that accepts the parts of a file only in order
     When a download node uploads a large file to it
-    Then the node sends the parts one at a time, in order, instead of several at once
+    Then the drive receives the parts one at a time in order, even on a regional line
 
   @storages/parts-in-order-restarted @unit
   Scenario: A node restarted in the middle of a file starts that file over at a storage that takes parts only in order
@@ -136,7 +136,8 @@ Feature: Storages
     Given an administrator with a drive that reports its quota and holds films, series, music, books and unidentified files
     When they open Admin › Storages
     Then each card shows the space each kind of content takes in its own colour, and the free space
-    And a storage that is nearly full is marked, and a storage with unidentified files links to matching them
+    And the account and the folder each have their own place, with the folder written as one path
+    And a storage that is nearly full or over its quota is marked, and a storage with unidentified files links to matching them
 
   @storages/add-guided @web
   Scenario: Adding a storage guides the administrator through their provider's setup

@@ -4,6 +4,7 @@ import { apiRequest, jsonBody, query } from './client'
 export interface DownloadOverview {
   counts: { all: number; running: number; paused: number; completed: number; failed: number; canceled: number }
   downloadBps: number
+  storageUploadBps: number
 }
 
 export function getDownloadOverview(): Promise<DownloadOverview> {
@@ -23,6 +24,7 @@ export async function listDownloadTasks(input: {
         DownloadPage['items'][number],
         | 'downloadedBytes'
         | 'storageUploadedBytes'
+        | 'checkedBytes'
         | 'totalBytes'
         | 'downloadBps'
         | 'storageUploadBps'
@@ -34,6 +36,7 @@ export async function listDownloadTasks(input: {
           DownloadPage['items'][number],
           | 'downloadedBytes'
           | 'storageUploadedBytes'
+          | 'checkedBytes'
           | 'totalBytes'
           | 'downloadBps'
           | 'storageUploadBps'
@@ -104,10 +107,12 @@ export function resumeDownloadTask(id: string): Promise<unknown> {
   })
 }
 
-export function retryDownloadTask(id: string): Promise<unknown> {
-  return apiRequest(`/api/downloads/${encodeURIComponent(id)}/retries`, 'Failed to retry the download.', {
-    method: 'POST',
-  })
+export function retryDownloadTask(id: string, input: { acceptsShortFilm?: boolean } = {}): Promise<unknown> {
+  return apiRequest(
+    `/api/downloads/${encodeURIComponent(id)}/retries`,
+    'Failed to retry the download.',
+    jsonBody(input),
+  )
 }
 
 export async function listDownloadFiles(id: string): Promise<DownloadFile[]> {

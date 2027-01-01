@@ -35,10 +35,10 @@ import {
   requireDownloadUploadsRepo,
 } from './archived-files'
 import type { Deps } from './deps'
-import { downloadFailedOf } from './download-events'
 import { type DownloadUploadTokenClaims, UploadTokenScopeMismatchError } from './download-upload-token'
 import { archiveSubject } from './kinds'
-import { type GrantScope, relayGrants, verifyRelayedParts } from './upload-relay'
+import { failDownloadOnRefusal } from './refused-downloads'
+import { type GrantScope, pipelineRegion, relayGrants, routeGrants, verifyRelayedParts } from './upload-relay'
 
 const DEFAULT_PART_SIZE_BYTES = 8 * 1024 * 1024
 const MAX_PART_SIZE_BYTES = 100 * 1024 * 1024
@@ -151,6 +151,24 @@ async function archiveManifest(
     )
   }
   const needsPartHashState = gateway.needsPartHashState?.(config) === true
+  // [spec: upload-lines/pipeline] [spec: upload-lines/fallback]
+  async function startWindow(record: DownloadUploadRecord, session: DownloadUploadSession) {
+    const region = pipelineRegion(config.kind, record)
+    if (!region || !deps.driveRelay || session.uploadMode !== 'sequential') return session
+    const held = new Set(session.uploadedParts?.map((part) => part.partNumber))
+    let part = 1
+    while (held.has(part)) part++
+    if (part > record.partCount || held.size !== part - 1) return session
+    const open = deps.driveRelay(region, {
+      session: await hashSecret(record.providerUploadId),
+      part,
+      expiresAt: record.expiresAt,
+    })
+    const response = await open('https://upload.internal/start', { method: 'POST' })
+    if (!response.ok) throw new ResourceUnavailableError('The upload line could not start.')
+    delete session.uploadMode
+    return session
+  }
   const sources = new Set(input.files.map((file) => normalizePath(file.path) ?? file.path))
   if (sources.size !== input.files.length) throw new ResourceConflictError('Duplicate file in upload manifest.')
   const directories = config.options.directories
@@ -158,7 +176,7 @@ async function archiveManifest(
   const { placements, leftOut } = planArchive(input.files, work, directories)
   await deps.downloadsRepo.recordLeftOutFiles(download.id, leftOut)
   if (placements.length === 0) {
-    await failDownloadOnRefusal(deps, claims.userId, download.id, uploadsRepo)
+    await failDownloadOnRefusal(deps, download, leftOut)
     throw new NoMatchingFilesError(leftOut)
   }
   const ticketed = input.uploadTicket
@@ -217,7 +235,10 @@ async function archiveManifest(
         if (uploaded) {
           entries.push({
             sourcePath: placement.sourcePath,
-            upload: await resumeSession(gateway, config, existing, claims, uploaded, needsPartHashState),
+            upload: await startWindow(
+              existing,
+              await resumeSession(gateway, config, existing, claims, uploaded, needsPartHashState),
+            ),
           })
           continue
         }
@@ -278,6 +299,7 @@ async function archiveManifest(
       totalBytes: placement.sizeBytes,
       partSizeBytes: effectivePartSize,
       partCount: created.partCount ?? Math.max(1, Math.ceil(placement.sizeBytes / effectivePartSize)),
+      uploadRoute: config.options.uploadRoute ?? 'direct',
       providerUploadId: created.providerUploadId,
       status: isInstant ? 'completed' : 'open',
       completedParts: created.uploadedParts ?? [],
@@ -299,6 +321,7 @@ async function archiveManifest(
         partSizeBytes: record.partSizeBytes,
         partCount: record.partCount,
         completedParts: record.completedParts,
+        uploadRoute: record.uploadRoute,
         providerUploadId: record.providerUploadId,
         status: record.status,
         resultEtag: record.resultEtag,
@@ -316,7 +339,10 @@ async function archiveManifest(
         throw new IdempotencyConflictError()
       entries.push({
         sourcePath: placement.sourcePath,
-        upload: await resumeSession(gateway, config, raced, claims, undefined, needsPartHashState),
+        upload: await startWindow(
+          raced,
+          await resumeSession(gateway, config, raced, claims, undefined, needsPartHashState),
+        ),
       })
       continue
     }
@@ -326,9 +352,14 @@ async function archiveManifest(
       continue
     }
     const session = created.initialParts
-      ? toSession(record, created.initialParts.slice(0, MAX_INITIAL_GRANTS), gateway, needsPartHashState)
+      ? toSession(
+          record,
+          await routeGrants(config, claims, record, created.initialParts.slice(0, MAX_INITIAL_GRANTS)),
+          gateway,
+          needsPartHashState,
+        )
       : await resumeSession(gateway, config, record, claims, undefined, needsPartHashState)
-    entries.push({ sourcePath: placement.sourcePath, upload: session })
+    entries.push({ sourcePath: placement.sourcePath, upload: await startWindow(record, session) })
   }
 
   const current = await uploadingDownload(deps, claims, download.id)
@@ -465,27 +496,6 @@ export async function completeDownloadUpload(
   return { session: toSession(updatedUpload), created: true }
 }
 
-// ! End the download on the Worker: the agent's task.failed can be lost on a reconnect.
-// ! A refusal is only terminal before anything uploaded, so a refused replay keeps the download retryable.
-async function failDownloadOnRefusal(
-  deps: Deps,
-  userId: string,
-  downloadId: string,
-  uploadsRepo: NonNullable<Deps['downloadUploadsRepo']>,
-): Promise<void> {
-  const current = await deps.downloadsRepo.get(userId, downloadId)
-  if (!current || ENDED_STATUSES.includes(current.status)) return
-  const uploads = await uploadsRepo.listByDownload(downloadId)
-  if (uploads.some((upload) => upload.status !== 'canceled')) return
-  const failed = await deps.downloadsRepo.update(userId, current.id, current.updatedAt, {
-    status: 'failed',
-    error: 'No files in this download match the requested work (/problems/no-matching-files).',
-    downloadBps: 0,
-    storageUploadBps: 0,
-  })
-  if (failed) await deps.events.publish(downloadFailedOf(failed))
-}
-
 export async function cancelDownloadUpload(
   deps: Deps,
   credentialsSecret: string,
@@ -534,29 +544,29 @@ async function presignPartBatch(
   sha1States?: string[],
 ): Promise<DownloadUploadPartGrant[]> {
   if (gateway.relayPart) return relayGrants(gateway, config, claims, upload, partNumbers)
-  if (gateway.presignUploadParts) {
-    return gateway.presignUploadParts(config, {
-      objectKey: upload.objectKey,
-      providerUploadId: upload.providerUploadId,
-      partNumbers,
-      partSizeBytes: upload.partSizeBytes,
-      totalBytes: upload.totalBytes,
-      expiresInSeconds: DEFAULT_GRANT_TTL_SECONDS,
-      ...(sha1States ? { sha1States } : {}),
-    })
-  }
-  return Promise.all(
-    partNumbers.map((partNumber) =>
-      gateway.presignUploadPart(config, {
+  const grants = gateway.presignUploadParts
+    ? await gateway.presignUploadParts(config, {
         objectKey: upload.objectKey,
         providerUploadId: upload.providerUploadId,
-        partNumber,
+        partNumbers,
         partSizeBytes: upload.partSizeBytes,
         totalBytes: upload.totalBytes,
         expiresInSeconds: DEFAULT_GRANT_TTL_SECONDS,
-      }),
-    ),
-  )
+        ...(sha1States ? { sha1States } : {}),
+      })
+    : await Promise.all(
+        partNumbers.map((partNumber) =>
+          gateway.presignUploadPart(config, {
+            objectKey: upload.objectKey,
+            providerUploadId: upload.providerUploadId,
+            partNumber,
+            partSizeBytes: upload.partSizeBytes,
+            totalBytes: upload.totalBytes,
+            expiresInSeconds: DEFAULT_GRANT_TTL_SECONDS,
+          }),
+        ),
+      )
+  return routeGrants(config, claims, upload, grants)
 }
 
 function normalizePartSize(requested: number | undefined, totalBytes: number): number {

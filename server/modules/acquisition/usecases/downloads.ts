@@ -25,6 +25,7 @@ import { resolveTorrentResourceRef } from './download-resource-ref'
 import { NoDownloaderOnlineError, pickAutomaticDownloader, rerouteQueuedDownloads } from './download-routing'
 import { releaseDownloadStream } from './download-streams'
 import { resolveDownloadSource } from './downloaders'
+import { forgetFake } from './release-refusals'
 import { assertStorageHasRoom, pickTargetStorage } from './storage-routing'
 
 export interface CreateDownloadRequest {
@@ -151,7 +152,7 @@ export async function retryDownload(
   env: Env,
   userId: string,
   id: string,
-  input: { downloaderId?: string } = {},
+  input: { downloaderId?: string; acceptsShortFilm?: boolean } = {},
 ): Promise<DownloadRecord> {
   const current = await ownedDownload(deps, userId, id)
   if (current.status !== 'failed' && current.status !== 'canceled') {
@@ -171,6 +172,7 @@ export async function retryDownload(
   const retryId = generateUuidV7()
   const record = newDownloadRecord({
     ...current,
+    spec: input.acceptsShortFilm ? { ...current.spec, acceptsShortFilm: true } : current.spec,
     id: retryId,
     downloaderId,
     idempotencyKey: `${current.idempotencyKey}:retry:${retryId}`,
@@ -180,6 +182,7 @@ export async function retryDownload(
   })
   if (!(await deps.downloadsRepo.create(record))) throw new StaleWriteError()
   await deps.downloadsRepo.delete(userId, current.id, current.updatedAt)
+  if (input.acceptsShortFilm) await forgetFake(deps, current)
   return submitDownloadRecord(deps, env, record)
 }
 

@@ -42,7 +42,9 @@ export function createMockOneDrive() {
       expect(url.origin).toBe(IDENTITY_ORIGIN)
       expect(url.pathname.endsWith('/oauth2/v2.0/authorize')).toBe(true)
       expect(url.searchParams.get('client_id')).toBe(ONEDRIVE_CLIENT.clientId)
-      expect(url.searchParams.get('scope')).toBe('https://graph.microsoft.com/Files.ReadWrite https://graph.microsoft.com/User.Read offline_access')
+      expect(url.searchParams.get('scope')).toBe(
+        'https://graph.microsoft.com/Files.ReadWrite https://graph.microsoft.com/User.Read offline_access',
+      )
       expect(url.searchParams.get('code_challenge_method')).toBe('S256')
       expect(url.searchParams.get('response_mode')).toBe('query')
       const code = `onedrive-code-${codes.size + 1}`

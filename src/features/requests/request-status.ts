@@ -8,7 +8,7 @@ import relativeTime from 'dayjs/plugin/relativeTime'
 import { authorPath, bookPath } from '@/features/books/book-format'
 import { albumPath, artistPath, songPath } from '@/features/music/music-format'
 import { ApiError } from '@/shared/api'
-import { requestProgress } from '@/shared/lib/hooks/use-request-queries'
+import { requestProgress, requestTransfer } from '@/shared/lib/hooks/use-request-queries'
 
 dayjs.extend(relativeTime)
 
@@ -59,6 +59,12 @@ export function retryLabel(nextSearchAt: string | null, t: Translate): string | 
   return t('requestRetryAt', { time: dayjs(nextSearchAt).format('HH:mm') })
 }
 
+const TRANSFER_LINE = {
+  downloading: 'requestLineArrivingPercent',
+  checking: 'requestLineCheckingPercent',
+  uploading: 'requestLineUploadingPercent',
+} as const
+
 export function requestLine(request: RequestSummary, t: Translate, language: string): string {
   switch (request.stage) {
     case 'pending':
@@ -73,7 +79,8 @@ export function requestLine(request: RequestSummary, t: Translate, language: str
       return t('requestLineFailed')
     case 'downloading': {
       const progress = requestProgress(request)
-      return progress === null ? t('requestLineArriving') : t('requestLineArrivingPercent', { percent: progress })
+      if (progress === null) return t('requestLineArriving')
+      return t(TRANSFER_LINE[requestTransfer(request)?.stage ?? 'downloading'], { percent: progress })
     }
     case 'filing':
       return t('requestLineFiling')

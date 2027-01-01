@@ -78,8 +78,10 @@ import {
   COOKIE_CLOUD_DRIVE_KINDS,
   DEVICE_DRIVES,
   FOLDER_STORAGE_KINDS,
+  PLAYBACK_ROUTES,
   STORAGE_DIRECTORY_KEYS,
   STORAGE_KINDS,
+  UPLOAD_ROUTES,
 } from '@shared/types/storage'
 import {
   AUTHOR_FOLLOW_FORMATS,
@@ -451,6 +453,65 @@ export function openapiDocument(config: { resourceUrl: string }) {
       '/storages': storageCollectionPath(),
       '/storages/{storageId}': storageItemPath(),
       '/storages/{storageId}/health': storageHealthPath(),
+      '/storages/{storageId}/upload-tests': {
+        post: {
+          operationId: 'createStorageUploadTest',
+          summary: 'Time one test part from a download node and discard the upload',
+          tags: ['configuration'],
+          security: sessionSecurity,
+          'x-local-role': 'admin',
+          parameters: [...parameters, pathParameter('storageId', { type: 'string', format: 'uuid' })],
+          requestBody: {
+            required: true,
+            content: json({
+              type: 'object',
+              additionalProperties: false,
+              required: ['downloaderId', 'route'],
+              properties: {
+                downloaderId: { type: 'string', format: 'uuid' },
+                route: { type: 'string', enum: UPLOAD_ROUTES },
+              },
+            }),
+          },
+          responses: {
+            '200': {
+              description: 'Transfer time measured by the node and the relay location when known',
+              headers: headers(),
+              content: json({
+                type: 'object',
+                required: ['sizeBytes', 'elapsedMs', 'colo'],
+                properties: {
+                  sizeBytes: { type: 'integer', minimum: 1 },
+                  elapsedMs: { type: 'integer', minimum: 1 },
+                  colo: { type: ['string', 'null'] },
+                },
+              }),
+            },
+            ...errors,
+          },
+        },
+      },
+      '/upload-test-parts/{id}': {
+        put: {
+          operationId: 'replaceUploadTestPart',
+          summary: 'Stream the test part using its short-lived grant',
+          tags: ['downloads'],
+          security: [{ uploadBearer: [] }],
+          parameters: [...parameters, pathParameter('id', { type: 'string', format: 'uuid' })],
+          requestBody: {
+            required: true,
+            content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } },
+          },
+          responses: {
+            '204': {
+              description: 'The drive accepted the test part',
+              headers: { ...headers(), 'X-Airtrove-Colo': { schema: { type: 'string' } } },
+            },
+            ...errors,
+          },
+        },
+      },
+      '/storages/{storageId}/playback-sample': storagePlaybackSamplePath(),
       '/zpan-authorization': zpanAuthorizePath(),
       '/storages/zpan/callback': zpanCallbackPath(),
       '/google-drive-authorizations': googleDriveAuthorizationCollectionPath(),
@@ -892,6 +953,24 @@ const sessionOperations: SessionOperation[] = [
     'admin',
   ],
 
+  ['get', '/invitations/codes', 'listRegistrationCodes', 'List active registration codes', 'configuration', 'admin'],
+  [
+    'post',
+    '/invitations/codes',
+    'createRegistrationCode',
+    'Issue a single-use registration code valid for seven days',
+    'configuration',
+    'admin',
+  ],
+  [
+    'delete',
+    '/invitations/codes/{id}',
+    'deleteRegistrationCode',
+    'Revoke a registration code',
+    'configuration',
+    'admin',
+  ],
+
   ['get', '/media-sources', 'listMediaSources', 'List media sources', 'configuration', 'admin'],
   ['get', '/media-sources/{id}', 'getMediaSource', 'Get a media source', 'configuration', 'admin'],
   ['post', '/media-sources', 'createMediaSource', 'Create a media source', 'configuration', 'admin'],
@@ -1089,6 +1168,7 @@ function sessionSuccessStatus(operationId: string, method: SessionOperation[0]) 
     deleteIndexer: '204',
     deleteMember: '204',
     deleteMemberInvitation: '204',
+    deleteRegistrationCode: '204',
     deletePlaylist: '204',
     deletePlaylistEntry: '204',
     updatePlaylistEntry: '200',
@@ -1175,6 +1255,8 @@ const sessionResponseSchemaByOperation: Record<string, string> = {
   getMember: 'MemberDetail',
   updateMember: 'MemberDetail',
   createMemberInvitation: 'MemberInvitation',
+  listRegistrationCodes: 'RegistrationCodeCollection',
+  createRegistrationCode: 'IssuedRegistrationCode',
   listMetadataAddons: 'MetadataAddonCollection',
   updateMetadataAddon: 'MetadataAddon',
   getMetadataSample: 'MetadataSample',
@@ -1612,6 +1694,7 @@ type OpenApiDocument = {
 }
 
 export const BOUNDED_COLLECTIONS: Record<string, string> = {
+  '/invitations/codes': 'Unused, unrevoked registration codes from the last seven days.',
   '/ingest-destinations': 'The enabled storages of the instance.',
   '/requests/{requestId}/attempts': 'What was tried for one request.',
   '/background-tasks': 'The background tasks are defined in code.',
@@ -1792,6 +1875,12 @@ function schemas() {
     platform: { type: 'string', maxLength: 100 },
   }
   const nullableInteger = { type: ['integer', 'null'], minimum: 0 }
+  const checkedBytesProperty = {
+    type: ['integer', 'null'],
+    minimum: 0,
+    description:
+      'How much of the finished download its node has read to prove it to a storage that may already hold it; null when it is not doing so.',
+  }
   const connectionsProperty = {
     type: ['integer', 'null'],
     minimum: 0,
@@ -1857,6 +1946,7 @@ function schemas() {
     totalBytes: nullableInteger,
     downloadedBytes: { type: 'integer', minimum: 0 },
     storageUploadedBytes: { type: 'integer', minimum: 0 },
+    checkedBytes: checkedBytesProperty,
     downloadBps: { type: 'integer', minimum: 0 },
     storageUploadBps: { type: 'integer', minimum: 0 },
     connections: connectionsProperty,
@@ -1867,6 +1957,11 @@ function schemas() {
     },
     error: nullableString,
     failureCode: failureCodeProperty,
+    leftOutFiles: {
+      type: 'array',
+      description: 'The files of the download Airtrove did not archive, each with why, as of its last manifest.',
+      items: { $ref: '#/components/schemas/LeftOutFile' },
+    },
     createdAt: dateTime,
     updatedAt: dateTime,
     completedAt: nullableDateTime,
@@ -2064,6 +2159,7 @@ function schemas() {
             status: nullableString,
             homepage: { type: ['string', 'null'], format: 'uri' },
             runtime: nullableString,
+            runtimeMinutes: { type: 'integer', minimum: 1, description: 'Absent when the length is not known.' },
             language: nullableString,
             country: nullableString,
             director: nullableString,
@@ -3134,6 +3230,17 @@ function schemas() {
         tvdbId: { type: ['integer', 'null'] },
         track: { type: 'string', description: 'The song the release holds, when its indexer lists one song.' },
         durationMs: { type: 'integer', minimum: 1, description: 'How long the song is, when its indexer says.' },
+        probableFake: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['fileMinutes', 'filmMinutes'],
+          description:
+            'Present when this release was refused for this film before, because its video runs far shorter than the film.',
+          properties: {
+            fileMinutes: { type: 'integer', minimum: 0, description: 'How long the video runs.' },
+            filmMinutes: { type: 'integer', minimum: 1, description: 'How long the film runs.' },
+          },
+        },
       },
     },
     TorrentCollection: {
@@ -3660,6 +3767,25 @@ function schemas() {
       },
     },
     MemberCollection: items('#/components/schemas/MemberSummary'),
+    RegistrationCodeCollection: {
+      type: 'object',
+      required: ['items'],
+      properties: {
+        items: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['id', 'hint', 'expiresAt'],
+            properties: { id: { type: 'string' }, hint: { type: 'string' }, expiresAt: { type: 'integer' } },
+          },
+        },
+      },
+    },
+    IssuedRegistrationCode: {
+      type: 'object',
+      required: ['code', 'expiresAt'],
+      properties: { code: { type: 'string' }, expiresAt: { type: 'integer' } },
+    },
     MemberInvitationInput: {
       type: 'object',
       additionalProperties: false,
@@ -4595,6 +4721,11 @@ function schemas() {
           format: 'uuid',
           description: 'Another enabled downloader to run the download on.',
         },
+        acceptsShortFilm: {
+          type: 'boolean',
+          description:
+            'Administrators only. Stores the film even when its file runs less than half as long as the film.',
+        },
       },
     },
     HostedAttachment: {
@@ -5276,6 +5407,7 @@ function schemas() {
           required: [
             'downloadedBytes',
             'storageUploadedBytes',
+            'checkedBytes',
             'totalBytes',
             'downloadBps',
             'storageUploadBps',
@@ -5285,6 +5417,7 @@ function schemas() {
           properties: {
             downloadedBytes: { type: 'integer', minimum: 0 },
             storageUploadedBytes: { type: 'integer', minimum: 0 },
+            checkedBytes: checkedBytesProperty,
             totalBytes: { type: ['integer', 'null'], minimum: 0 },
             downloadBps: { type: 'integer', minimum: 0 },
             storageUploadBps: { type: 'integer', minimum: 0 },
@@ -5318,6 +5451,16 @@ function schemas() {
       properties: {
         path: { type: 'string', description: 'The path the node reported, inside the download.' },
         reason: { type: 'string', enum: [...LEFT_OUT_REASONS] },
+        fileMinutes: {
+          type: 'integer',
+          minimum: 0,
+          description: 'How long the video runs, for `far-shorter-than-film`.',
+        },
+        filmMinutes: {
+          type: 'integer',
+          minimum: 1,
+          description: 'How long the film runs, for `far-shorter-than-film`.',
+        },
       },
     },
     NoMatchingFilesProblem: {
@@ -5423,7 +5566,7 @@ function schemas() {
     DownloadOverview: {
       type: 'object',
       additionalProperties: false,
-      required: ['counts', 'downloadBps'],
+      required: ['counts', 'downloadBps', 'storageUploadBps'],
       properties: {
         counts: {
           type: 'object',
@@ -5443,6 +5586,11 @@ function schemas() {
           type: 'integer',
           minimum: 0,
           description: 'The running downloads’ combined download speed in bytes per second.',
+        },
+        storageUploadBps: {
+          type: 'integer',
+          minimum: 0,
+          description: 'The running downloads’ combined speed into their storages in bytes per second.',
         },
       },
     },
@@ -5590,6 +5738,17 @@ function schemas() {
         isEnabled: { type: 'boolean' },
         credentialsConfigured: { type: 'boolean' },
         cookieCloud: { type: 'boolean' },
+        uploadRoute: {
+          type: ['string', 'null'],
+          enum: [...UPLOAD_ROUTES, null],
+          description: 'The upload line for new sessions. Null when the drive has no choice.',
+        },
+        playbackRoute: {
+          type: ['string', 'null'],
+          enum: [...PLAYBACK_ROUTES, null],
+          description:
+            'How its files reach a player: `direct` from the drive, `airtrove` through the Worker nearest the viewer, or through Airtrove from the named Cloudflare region. Null for a storage whose files are always read directly.',
+        },
         healthStatus: { type: 'string', enum: ['unknown', 'online', 'offline'] },
         healthMessage: nullableString,
         healthCheckedAt: { type: ['integer', 'null'] },
@@ -6922,12 +7081,27 @@ function schemas() {
           description: 'Present with include=download: the linked download, or null before one is started.',
           type: ['object', 'null'],
           additionalProperties: false,
-          required: ['id', 'status', 'downloadedBytes', 'totalBytes'],
+          required: [
+            'id',
+            'status',
+            'stage',
+            'downloadedBytes',
+            'storageUploadedBytes',
+            'checkedBytes',
+            'totalBytes',
+            'downloadBps',
+            'storageUploadBps',
+          ],
           properties: {
             id: { type: 'string' },
             status: { type: 'string' },
-            downloadedBytes: { type: 'integer' },
+            stage: { type: ['string', 'null'], enum: ['downloading', 'uploading', null] },
+            downloadedBytes: { type: 'integer', minimum: 0 },
+            storageUploadedBytes: { type: 'integer', minimum: 0 },
+            checkedBytes: checkedBytesProperty,
             totalBytes: { type: ['integer', 'null'] },
+            downloadBps: { type: 'integer', minimum: 0 },
+            storageUploadBps: { type: 'integer', minimum: 0 },
           },
         },
         createdAt: dateTime,
@@ -7112,6 +7286,8 @@ function schemas() {
         forcePathStyle: { type: 'boolean' },
         isDefault: { type: 'boolean' },
         isEnabled: { type: 'boolean' },
+        uploadRoute: { type: 'string', enum: UPLOAD_ROUTES },
+        playbackRoute: { type: 'string', enum: PLAYBACK_ROUTES },
         credentials: {
           type: ['object', 'null'],
           additionalProperties: false,
@@ -9031,6 +9207,39 @@ function storageItemPath() {
   }
 }
 
+function storagePlaybackSamplePath() {
+  const media = { schema: { type: 'string', format: 'binary' } }
+  return {
+    get: {
+      operationId: 'getStoragePlaybackSample',
+      summary: 'Read part of a stored file along a playback line',
+      description:
+        "Reads the first 32 MiB of the largest library file on the storage along the given line, so a browser can time it. The storage's own line stays as it is.",
+      tags: ['configuration'],
+      security: sessionSecurity,
+      'x-local-role': 'admin',
+      parameters: [
+        ...parameters,
+        pathParameter('storageId', { type: 'string', format: 'uuid' }),
+        { name: 'route', in: 'query', required: true, schema: { type: 'string', enum: PLAYBACK_ROUTES } },
+      ],
+      responses: {
+        '200': { description: 'The whole file', headers: headers(), content: { 'video/*': media } },
+        '206': {
+          description: 'The start of the file',
+          headers: { ...headers(), 'Content-Range': { schema: { type: 'string' } } },
+          content: { 'video/*': media },
+        },
+        '302': {
+          description: 'The file is read directly from its drive',
+          headers: { ...headers(), Location: { schema: { type: 'string', format: 'uri' } } },
+        },
+        ...errors,
+      },
+    },
+  }
+}
+
 function storageHealthPath() {
   return {
     get: {
@@ -9940,7 +10149,7 @@ function downloadUploadPartPath() {
   return {
     put: {
       operationId: 'replaceDownloadUploadPart',
-      summary: 'Stream one authorized part to a drive requiring an account token',
+      summary: 'Stream one authorized part along the selected upload line',
       description:
         'Use the bearer in this part’s grant. The part number and Content-Length must match. The instance sends the bytes to the drive and returns the confirmed ETag.',
       tags: ['downloads'],

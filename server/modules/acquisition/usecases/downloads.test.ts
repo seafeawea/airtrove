@@ -29,7 +29,7 @@ import { STORAGE_SPACE_WAIT_MS } from './storage-routing'
 
 describe('unified download management', () => {
   it('reads the caller’s download overview from the repo', async () => {
-    const overview = { counts: { running: 2 }, total: 5, downloadBps: 200 }
+    const overview = { counts: { running: 2 }, total: 5, downloadBps: 200, storageUploadBps: 90 }
     const deps = {
       downloadsRepo: { overview: vi.fn(async () => overview) },
     } as unknown as Deps
@@ -301,6 +301,10 @@ describe('unified download management', () => {
     expect(dispatched).toEqual([retried.id])
 
     await expect(retryDownload(deps, env, failed.userId, retried.id)).rejects.toThrow('Only a failed or canceled')
+
+    records.set(retried.id, { ...(records.get(retried.id) as DownloadRecord), status: 'failed' })
+    const accepted = await retryDownload(deps, env, failed.userId, retried.id, { acceptsShortFilm: true })
+    expect(accepted.spec).toEqual({ ...failed.spec, acceptsShortFilm: true })
   })
 
   it('retries only a release download whose downloader and storage are still enabled [spec: downloads/tasks/retry/retry-takes-over]', async () => {
@@ -570,6 +574,7 @@ function download(): DownloadRecord {
     stage: 'downloading',
     downloadedBytes: 10,
     storageUploadedBytes: 0,
+    checkedBytes: null,
     totalBytes: 100,
     downloadBps: 1,
     storageUploadBps: 0,

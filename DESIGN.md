@@ -260,12 +260,16 @@ Content first, with no group label: 首页 Home, 影视 Films & Series, 音乐 M
 ### Top bar
 Back, a pill search with ⌘K, and the **bell**: a glass circle carrying the number of unread messages on a `danger` badge (9+ past nine). It opens the inbox panel: the messages newest first, an unread one marked with a `danger` dot, each opening the page it is about, and 全部已读 / Mark all read.
 
+### Transfers
+A release reaches the library in two steps, a download onto the node and then an upload into the storage. The Downloads page, a node's card and the task list show each one as a `TransferRow`, about 53px tall: a small poster, the title over one line of facts, the bar, the speed and icon buttons. Both steps share one bar, the upload in `ready` drawn over the download in `in-flight`, and their speeds take the same colours. A drive that can take a file it already holds has the node read the whole file first; that check fills the bar in pale `ready` and is named 上传前校验, so a finished download never sits at 100% in silence. Transfers that ended or have not started keep the row and say why in place of the bar. All of them sit in one list, moving ones first. What a node gives other downloaders is 做种, never 上传.
+
 ### Admin surfaces
 Admin pages are held to the same bar as member pages; they are operate surfaces, not settings dumps.
 
 - **No page headline or description.** The page title lives in the top bar (with its tabs); the content starts directly with the first section. Don't add a status sentence or explanatory subtitle at the top of a page.
 - **Show the real thing**: posters of the requests waiting, the titles a node is downloading, storage usage split by media kind, an indexer's last 24 hours of health checks, a live sample fetched from each metadata source, each member's recent requests.
 - **Cards per object** (a storage, a node, an indexer, a member) with the object's own numbers; no repeated icon + title + "管理" rows.
+- **A storage card holds everything about its drive.** It answers how full the drive is and with what, where it keeps the library and whether it needs attention. The account, the folder and the state each have their own place and are never joined in one line. The card is not clickable and has no page of its own: an icon beside the folder tells direct playback from relayed and opens the lines, Scan is its one button, the rest is in its ⋯ menu, and a scan's progress and full counts open in a dialog.
 - **Configuration reads as a sentence** where it can, with a live preview of its effect (the fulfilment rule shows what it would pick for a real request).
 - **Hand work gets a workspace**, not a modal: matching unidentified files is a two-pane list + candidates page.
 - **No letter tiles as icons**; generic stroked glyphs only. Media-kind colours (film, series, music, book) are used only in capacity breakdowns.

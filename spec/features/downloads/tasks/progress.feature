@@ -80,6 +80,44 @@ Feature: Progress and live following
     When a member looks at the download
     Then it shows the share of the file uploaded, not the share downloaded
 
+  @downloads/tasks/progress/both-transfers-shown @web
+  Scenario: A running download shows its download and its upload in the same way everywhere
+    Given a download its node is still downloading, and another it has downloaded and is uploading to its storage
+    When an administrator looks at them under Admin › Downloads, on a node's card, in the task list or in a task's details, or a member on the Downloads page
+    Then the first shows its download's share, speed, bytes and time left
+    And the second shows the same of its upload, on the same bar over the finished download, in a colour of its own
+
+
+  @downloads/tasks/progress/check-reported @unit
+  Scenario: A node says how far it has read a finished download before its upload
+    Given a node that has downloaded a file for a drive that may already hold it
+    When it reads the whole file to prove it to the drive
+    Then it reports at once that it is reading, and then how much it has read, until the upload starts
+    And a storage that asks for no proof is never shown as being checked
+
+
+  @downloads/tasks/progress/check-reads-ahead @unit
+  Scenario: A node checks a finished download without waiting for one read at a time
+    Given a node that has downloaded a file for a drive that may already hold it, on a busy disk
+    When it reads the whole file to prove it to the drive
+    Then it asks the disk for several parts of the file at once
+    And the hashes are those of the file read from start to end
+
+
+  @downloads/tasks/progress/check-stored @api
+  Scenario: An instance keeps how far a node has checked a download only while it is checking
+    Given a download its node has finished and is checking before the upload
+    When the node reports how much it has read, and later that it is uploading
+    Then the download first shows how much was checked, and then its upload
+    And reports from a node of the previous release show no check
+
+
+  @downloads/tasks/progress/check-shown @web
+  Scenario: A download being checked before its upload shows how far the check is
+    Given a download its node has finished and is checking before the upload
+    When a member looks at it on the Downloads page or in their requests, or an administrator under Admin › Downloads
+    Then it shows the share and bytes checked, and that it is checking, not a download standing at 100%
+
 
   @downloads/tasks/progress/unchanged-progress-ignored @api
   Scenario: A progress report that changes nothing is neither stored nor announced
@@ -162,8 +200,9 @@ Feature: Progress and live following
   Scenario: A failed download says why in the member's language
     Given a download whose node failed it for a reason it named
     When a member looks at it on the Downloads page, or an administrator opens it under Admin › Downloads › Tasks
-    Then it shows that reason in their language, with the node's own message kept for a closer look
-    And a failure without a named reason shows the message as it was
+    Then it shows the most specific reason Airtrove knows in their language, such as the storage already having another file there or its space having run out
+    And the original message can be read in full, without hovering
+    And a failure Airtrove does not recognise shows the message as it was
 
   @downloads/tasks/progress/previous-node-accepted @api
   Scenario: An instance accepts progress from a node of the previous release

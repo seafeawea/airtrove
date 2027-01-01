@@ -11,6 +11,7 @@ import {
   DOWNLOADER_KINDS,
   INDEXER_CHECK_KINDS,
   INDEXER_KINDS,
+  RELEASE_REFUSAL_REASONS,
   SHARE_TRANSFER_STATUSES,
 } from '@shared/types/acquisition'
 import { HEALTH_STATUSES } from '@shared/types/common'
@@ -41,7 +42,7 @@ import {
 import { HOSTED_ATTACHMENT_STATUSES, HOSTED_QUEUE_REASONS } from '@shared/types/platform'
 import { REQUEST_FULFILMENT_STATES, REQUEST_STATUSES } from '@shared/types/requests'
 import { BOOK_ANNOTATION_COLORS } from '@shared/types/shelf'
-import { STORAGE_KINDS } from '@shared/types/storage'
+import { STORAGE_KINDS, UPLOAD_ROUTES } from '@shared/types/storage'
 import type { ConnectorPlaylist, SubscriptionCheckResult } from '@shared/types/subscriptions'
 import {
   AUTHOR_FOLLOW_FORMATS,
@@ -322,6 +323,7 @@ export const downloads = sqliteTable(
     stage: text('stage', { enum: DOWNLOAD_STAGES }),
     downloadedBytes: integer('downloaded_bytes').notNull().default(0),
     storageUploadedBytes: integer('storage_uploaded_bytes').notNull().default(0),
+    checkedBytes: integer('checked_bytes'),
     totalBytes: integer('total_bytes'),
     downloadBps: integer('download_bps').notNull().default(0),
     storageUploadBps: integer('storage_upload_bps').notNull().default(0),
@@ -483,6 +485,32 @@ export const releaseSearches = sqliteTable(
       .on(table.userId, table.expiresAt)
       .where(sql`${table.deletedAt} IS NULL`),
     index('release_searches_expires_idx').on(table.expiresAt),
+  ],
+)
+
+export const releaseRefusals = sqliteTable(
+  'release_refusals',
+  {
+    id: text('id').primaryKey(),
+    releaseKey: text('release_key').notNull(),
+    mediaKey: text('media_key').notNull(),
+    requestId: text('request_id').references((): AnySQLiteColumn => requests.id, { onDelete: 'cascade' }),
+    reason: text('reason', { enum: RELEASE_REFUSAL_REASONS }).notNull(),
+    fileMinutes: integer('file_minutes'),
+    filmMinutes: integer('film_minutes'),
+    expiresAt: integer('expires_at'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    deletedAt: integer('deleted_at'),
+  },
+  (table) => [
+    check('release_refusals_reason_check', oneOf(table.reason, RELEASE_REFUSAL_REASONS)),
+    uniqueIndex('release_refusals_request_release_live_idx')
+      .on(table.requestId, table.releaseKey)
+      .where(sql`${table.requestId} IS NOT NULL AND ${table.deletedAt} IS NULL`),
+    uniqueIndex('release_refusals_media_release_live_idx')
+      .on(table.mediaKey, table.releaseKey)
+      .where(sql`${table.requestId} IS NULL AND ${table.deletedAt} IS NULL`),
   ],
 )
 
@@ -684,6 +712,7 @@ export const downloadUploads = sqliteTable(
     totalBytes: integer('total_bytes').notNull(),
     partSizeBytes: integer('part_size_bytes').notNull(),
     partCount: integer('part_count').notNull(),
+    uploadRoute: text('upload_route', { enum: UPLOAD_ROUTES }).notNull().default('direct'),
     providerUploadId: text('provider_upload_id').notNull(),
     status: text('status', { enum: DOWNLOAD_UPLOAD_STATUSES }).notNull(),
     completedPartsJson: text('completed_parts_json').notNull().default('[]'),
@@ -697,6 +726,7 @@ export const downloadUploads = sqliteTable(
     deletedAt: integer('deleted_at'),
   },
   (table) => [
+    check('download_uploads_route_check', oneOf(table.uploadRoute, UPLOAD_ROUTES)),
     check('download_uploads_status_check', oneOf(table.status, DOWNLOAD_UPLOAD_STATUSES)),
     index('download_uploads_download_created_live_idx')
       .on(table.downloadId, table.createdAt)

@@ -35,6 +35,12 @@ Feature: Download nodes
     Then the online node shows its speed, its running downloads, what it downloaded this week, and each title it is downloading with progress and time left
     And the offline node says which node new downloads go to while it is away, how many wait for it, and that its version is old, with the command to update it
 
+  @downloads/nodes/storage-upload-speed @web
+  Scenario: A node's card tells its upload to storages from what it seeds to other downloaders
+    Given an online node uploading a finished download to a storage while it seeds others
+    When an administrator opens Admin › Downloads
+    Then its upload speed is the speed into the storage, and its seeding speed is shown apart, by that name
+
   @downloads/nodes/rename-and-remove @web
   Scenario: An administrator renames a node, and removing one asks first
     Given a node on Admin › Downloads
@@ -66,6 +72,7 @@ Feature: Download nodes
     Then each audio file carries the album, artists, disc, track, title and duration read from its content, whatever its extension
     And every file is still reported, and a file it cannot read is reported without tags
     And an MP3's duration comes from its Xing, Info or VBRI header when it has one, and otherwise from counting its frames
+    And an MP4 or Matroska video carries the duration its content gives
     And a cut or damaged audio file reports no duration rather than a wrong one
     And a server that predates tags accepts the same submission, and a node that reports none is archived by names
 

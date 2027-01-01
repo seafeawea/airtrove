@@ -58,6 +58,27 @@ export function isSessionDrive(kind: string): kind is SessionDriveKind {
 }
 export type StorageKind = (typeof STORAGE_KINDS)[number]
 
+export const RELAY_REGIONS = ['wnam', 'enam', 'weur', 'eeur', 'apac', 'apac-ne', 'apac-se', 'oc'] as const
+export type RelayRegion = (typeof RELAY_REGIONS)[number]
+export const PLAYBACK_ROUTES = ['direct', 'airtrove', ...RELAY_REGIONS] as const
+export type PlaybackRoute = (typeof PLAYBACK_ROUTES)[number]
+export const DEFAULT_PLAYBACK_ROUTE = 'airtrove' satisfies PlaybackRoute
+
+export const UPLOAD_ROUTES = ['direct', 'airtrove', ...RELAY_REGIONS] as const
+export type UploadRoute = (typeof UPLOAD_ROUTES)[number]
+
+export function uploadRoutesOf(kind: StorageKind): readonly UploadRoute[] {
+  return kind === 'aliyundrive' || kind === 'quark' || kind === 'uc' ? UPLOAD_ROUTES : []
+}
+
+const ALWAYS_DIRECT_KINDS: readonly StorageKind[] = ['s3', 'zpan', 'onedrive']
+const BARE_LINK_KINDS: readonly StorageKind[] = ['aliyundrive', '123pan', 'mobile', 'pikpak', 'guangya']
+
+export function playbackRoutesOf(kind: StorageKind): readonly PlaybackRoute[] {
+  if (ALWAYS_DIRECT_KINDS.includes(kind)) return []
+  return BARE_LINK_KINDS.includes(kind) ? PLAYBACK_ROUTES : PLAYBACK_ROUTES.filter((route) => route !== 'direct')
+}
+
 export const STORAGE_DIRECTORY_KEYS = ['movie', 'tv', 'music', 'ebook', 'audiobook'] as const
 export type StorageDirectoryKey = (typeof STORAGE_DIRECTORY_KEYS)[number]
 
@@ -88,6 +109,8 @@ export interface StorageSummary extends StorageChoice {
   forcePathStyle: boolean
   credentialsConfigured: boolean
   cookieCloud?: boolean
+  playbackRoute: PlaybackRoute | null
+  uploadRoute?: UploadRoute | null
   healthMessage: string | null
   healthCheckedAt: number | null
   createdAt: number
@@ -151,6 +174,8 @@ export interface StoragePatch {
   forcePathStyle?: boolean
   isDefault?: boolean
   isEnabled?: boolean
+  playbackRoute?: PlaybackRoute
+  uploadRoute?: UploadRoute
   credentials?: Partial<StorageCredentialsInput> | null
 }
 

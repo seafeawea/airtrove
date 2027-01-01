@@ -623,7 +623,7 @@ describe('OneDrive listing and links', () => {
     )
     await expect(
       gateway.createDownloadLink?.(config, { objectKey: 'media/nolink.mkv', expiresInSeconds: 60 }),
-    ).rejects.toThrow('did not include a download URL')
+    ).rejects.toThrow('OneDrive content did not return a download redirect (HTTP 404).')
     await expect(
       gateway.createDownloadLink?.(config, { objectKey: 'media/denied.mkv', expiresInSeconds: 60 }),
     ).rejects.toThrow('OneDrive get item failed with HTTP 403.')

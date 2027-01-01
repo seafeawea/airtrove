@@ -69,6 +69,7 @@ function serveDownloads() {
         downloadBps: items
           .filter((item) => item.status === 'running')
           .reduce((sum, item) => sum + item.progress.downloadBps, 0),
+        storageUploadBps: 0,
       })
     }),
     http.get('/api/downloads', ({ request }) => {
@@ -162,8 +163,94 @@ describe('a download uploading to its storage', () => {
     )
     renderApp('/downloads')
 
-    expect(await screen.findByText(/\/s · 40%/u)).toBeTruthy()
-    expect(screen.queryByText(/\/s · 100%/u)).toBeNull()
+    const row = await screen.findByRole('listitem', { name: 'Sintel' })
+    expect(row).toHaveTextContent('Upload 40%')
+    expect(row).toHaveTextContent('2 KB/s')
+    expect(screen.queryByText(/100%/u)).toBeNull()
+  })
+})
+
+describe('a running download', () => {
+  it('shows its download’s share, speed and time left, and once downloaded those of its upload over it [spec: downloads/tasks/progress/both-transfers-shown]', async () => {
+    const MB = 1024 ** 2
+    const progress = { totalBytes: 1200 * MB, connections: null, seeders: null }
+    server.use(
+      http.get('/api/downloads', () =>
+        HttpResponse.json({
+          items: [
+            download('Sintel', {
+              progress: {
+                ...progress,
+                downloadedBytes: 600 * MB,
+                storageUploadedBytes: 0,
+                downloadBps: 2 * MB,
+                storageUploadBps: 0,
+              },
+            }),
+            download('Sermon', {
+              stage: 'uploading',
+              progress: {
+                ...progress,
+                downloadedBytes: 1200 * MB,
+                storageUploadedBytes: 300 * MB,
+                downloadBps: 0,
+                storageUploadBps: 5 * MB,
+              },
+            }),
+          ],
+          pagination: { page: 1, pageSize: 20, totalItems: 2, totalPages: 1 },
+        }),
+      ),
+    )
+    renderApp('/downloads')
+
+    expect(await screen.findByRole('progressbar', { name: 'Sintel · Download' })).toHaveAttribute('aria-valuenow', '50')
+    expect(screen.getByRole('progressbar', { name: 'Sintel · Upload' })).toHaveAttribute('aria-valuenow', '0')
+    const downloading = screen.getByRole('listitem', { name: 'Sintel' })
+    expect(downloading).toHaveTextContent('Download 50% · 0.59 / 1.2 GB')
+    expect(downloading).toHaveTextContent('2 MB/s')
+    expect(downloading).toHaveTextContent('5 min left')
+
+    expect(screen.getByRole('progressbar', { name: 'Sermon · Upload' })).toHaveAttribute('aria-valuenow', '25')
+    expect(screen.getByRole('progressbar', { name: 'Sermon · Download' })).toHaveAttribute('aria-valuenow', '100')
+    const uploading = screen.getByRole('listitem', { name: 'Sermon' })
+    expect(uploading).toHaveTextContent('Upload 25% · 0.29 / 1.2 GB')
+    expect(uploading).toHaveTextContent('5 MB/s')
+    expect(uploading).toHaveTextContent('3 min left')
+  })
+})
+
+describe('a download checked before its upload', () => {
+  it('shows how much of it is checked, not a finished download standing still [spec: downloads/tasks/progress/check-shown]', async () => {
+    const MB = 1024 ** 2
+    const checking = download('Sintel', {
+      progress: {
+        downloadedBytes: 1200 * MB,
+        storageUploadedBytes: 0,
+        checkedBytes: 300 * MB,
+        totalBytes: 1200 * MB,
+        downloadBps: 0,
+        storageUploadBps: 0,
+        connections: 2,
+        seeders: 0,
+      },
+    })
+    server.use(
+      http.get('/api/downloads', () =>
+        HttpResponse.json({ items: [checking], pagination: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 } }),
+      ),
+    )
+    renderApp('/downloads')
+
+    const row = await screen.findByRole('listitem', { name: 'Sintel' })
+    expect(row).toHaveTextContent('Check before upload 25% · 0.29 / 1.2 GB')
+    expect(row).toHaveTextContent('Checking')
+    expect(row).not.toHaveTextContent('100%')
+    expect(row).not.toHaveTextContent('B/s')
+    expect(within(row).getByRole('progressbar', { name: 'Sintel · Check before upload' })).toHaveAttribute(
+      'aria-valuenow',
+      '25',
+    )
   })
 })
 
@@ -203,6 +290,47 @@ describe('a download that failed', () => {
   })
 })
 
+describe('a film refused as a probable fake', () => {
+  const serveFake = () => {
+    const retries: unknown[] = []
+    server.use(
+      http.get('/api/downloads', () =>
+        HttpResponse.json({
+          items: [
+            download('Dune', {
+              status: 'failed',
+              stage: null,
+              error: 'The video runs 24 minutes (/problems/no-matching-files).',
+              leftOutFiles: [{ path: 'Dune.mkv', reason: 'far-shorter-than-film', fileMinutes: 24, filmMinutes: 151 }],
+            }),
+          ],
+          pagination: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 },
+        }),
+      ),
+      http.post('/api/downloads/Dune/retries', async ({ request }) => {
+        retries.push(await request.json())
+        return HttpResponse.json(download('Dune-again', {}), { status: 201 })
+      }),
+    )
+    return retries
+  }
+
+  it('says how long the file and the film run, and lets an administrator store it anyway [spec: downloads/tasks/archive/fake-film-stored-anyway]', async () => {
+    const retries = serveFake()
+    renderApp('/downloads', { role: 'admin' })
+    expect(await screen.findByText('Probably a fake: the file runs 24 min, the film 151 min')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Store anyway' }))
+    await waitFor(() => expect(retries).toEqual([{ acceptsShortFilm: true }]))
+  })
+
+  it('shows other members the reason without that choice [spec: downloads/tasks/archive/fake-film-stored-anyway]', async () => {
+    serveFake()
+    renderApp('/downloads', { role: 'user' })
+    expect(await screen.findByText(/Probably a fake/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Store anyway' })).not.toBeInTheDocument()
+  })
+})
+
 describe('a download’s peers', () => {
   it('shows a running torrent’s connections and seeders, and a web download’s connections alone [spec: downloads/tasks/progress/connections-and-seeders-shown]', async () => {
     const progress = {
@@ -226,8 +354,8 @@ describe('a download’s peers', () => {
     )
     renderApp('/downloads')
 
-    expect(await screen.findByText(/\/s · 10% · 7 connections · 1 seeder$/u)).toBeInTheDocument()
-    expect(screen.getByText(/\/s · 10% · 2 connections$/u)).toBeInTheDocument()
+    expect(await screen.findByText('Agent · 7 connections · 1 seeder')).toBeInTheDocument()
+    expect(screen.getByText('Agent · 2 connections')).toBeInTheDocument()
     expect(screen.queryByText(/4 connections/u)).toBeNull()
   })
 })
@@ -252,12 +380,50 @@ describe('a download whose node named why it failed', () => {
     renderApp('/downloads')
 
     const reason = await screen.findByText('The download stalled: no new data arrived for a long time.')
-    expect(reason).toHaveAttribute('title', 'download: torrent stalled: no new bytes for 6h0m0s')
-    expect(screen.queryByText('download: torrent stalled: no new bytes for 6h0m0s')).toBeNull()
+    const message = screen.getByText('download: torrent stalled: no new bytes for 6h0m0s')
+    expect(message).not.toBeVisible()
+    fireEvent.click(reason)
+    expect(message).toBeVisible()
 
     await i18n.changeLanguage('zh-CN')
     expect(await screen.findByText('下载停滞：很长时间没有收到任何新数据。')).toBeInTheDocument()
     await i18n.changeLanguage('en-US')
+  })
+})
+
+describe('a download’s status and the reason for it', () => {
+  it('shows every ended or waiting download’s status in one place and its reason beside it [spec: downloads/tasks/showing/status-apart-from-reason]', async () => {
+    const taken =
+      'upload: submit manifest failed with HTTP 502: {"type":"<url> upstream service is unavailable","status":502,"detail":"There is already a different file at this location."}'
+    server.use(
+      http.get('/api/downloads', () =>
+        HttpResponse.json({
+          items: [
+            download('Taken', { status: 'failed', stage: null, error: taken, failureCode: 'storage-rejected' }),
+            download('Dropped', { status: 'canceled', stage: null, error: 'Canceled by user.' }),
+            download('Waiting', { status: 'queued', stage: null, queueReason: 'pending' }),
+            download('Done', { status: 'completed', stage: null, completedAt: new Date().toISOString() }),
+          ],
+          pagination: { page: 1, pageSize: 20, totalItems: 4, totalPages: 1 },
+        }),
+      ),
+    )
+    renderApp('/downloads')
+
+    const taking = await screen.findByRole('listitem', { name: 'Taken' })
+    expect(within(taking).getByText('Failed')).toBeInTheDocument()
+    expect(
+      within(taking).getByText('The storage already has a different file in that place, which was kept.'),
+    ).toBeInTheDocument()
+    expect(within(taking).getByText(taken)).not.toBeVisible()
+    const dropped = screen.getByRole('listitem', { name: 'Dropped' })
+    expect(within(dropped).getByText('Canceled')).toBeInTheDocument()
+    expect(within(dropped).queryByText('Canceled by user.')).toBeNull()
+    const waiting = screen.getByRole('listitem', { name: 'Waiting' })
+    expect(within(waiting).getByText('Queued')).toBeInTheDocument()
+    const done = screen.getByRole('listitem', { name: 'Done' })
+    expect(within(done).getByText('Completed')).toBeInTheDocument()
+    expect(within(done).getByText('today')).toBeInTheDocument()
   })
 })
 
@@ -290,7 +456,7 @@ describe('a hosted download waiting in the cloud queue', () => {
     expect(
       await screen.findByText(/Waiting in the hosted download queue: your account already runs as many tasks/u),
     ).toBeTruthy()
-    expect(screen.getAllByText('Queued').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('progressbar')).toBeNull()
   })
 })
 
@@ -399,8 +565,8 @@ describe('the download list', () => {
     renderApp('/downloads')
 
     expect(await screen.findByText('Lucky Day')).toBeInTheDocument()
-    expect(screen.getByText('Utada Hikaru, Shiina Ringo')).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Lucky Day poster' })).toHaveAttribute(
+    expect(screen.getByText('Utada Hikaru, Shiina Ringo · Agent', { exact: false })).toBeInTheDocument()
+    expect(screen.getByRole('listitem', { name: 'Lucky Day' }).querySelector('img')).toHaveAttribute(
       'src',
       'https://images.example/album-cover.jpg',
     )

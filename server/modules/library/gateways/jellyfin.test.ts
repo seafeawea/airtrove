@@ -3,9 +3,11 @@ import type { AppPasswordsRepo } from '@server/modules/identity/ports'
 import { encryptConnectorPayload } from '@server/modules/platform/domain/connector-credentials'
 import { createStoredFileProxy } from '@server/modules/storage/gateways/stored-file-proxy'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FETCHED_SUBTITLE_STORAGE_ID } from '../domain/subtitle-search'
 import type { JellyfinGatewayDeps as Deps } from './jellyfin'
 import {
   createJellyfinAuth,
+  createJellyfinDisplayPath,
   createJellyfinMusicGenres,
   createJellyfinPlayTargetFetch,
   createJellyfinStorageRegistry,
@@ -61,6 +63,32 @@ async function fakeDeps() {
 }
 
 describe('Jellyfin host adapters', () => {
+  it('reads each storage once however many of its files a response shows', async () => {
+    const get = vi.fn(async (id: string) =>
+      id === 'gone' ? null : { name: `Drive ${id}`, kind: 'google_drive', bucket: 'A', options: {} },
+    )
+    const show = createJellyfinDisplayPath({ storagesRepo: { get } } as unknown as Deps)
+    const shown = await Promise.all([
+      show({ storageId: '1', path: 'folder-id:A/Movies/A.mkv' }),
+      show({ storageId: '1', path: 'folder-id:A/Movies/A.srt' }),
+      show({ storageId: '2', path: 'folder-id:A/Movies/A.mkv' }),
+      show({ storageId: 'gone', path: 'folder-id:A/Movies/A.mkv' }),
+      show({ storageId: FETCHED_SUBTITLE_STORAGE_ID, path: 'subtitle-1.srt' }),
+    ])
+    expect(shown).toEqual([
+      '/Drive 1/Movies/A.mkv',
+      '/Drive 1/Movies/A.srt',
+      '/Drive 2/Movies/A.mkv',
+      'Movies/A.mkv',
+      'subtitle-1.srt',
+    ])
+    expect(get.mock.calls).toEqual([['1'], ['2'], ['gone']])
+  })
+
+  it('refuses to show paths without a storages repository', () => {
+    expect(() => createJellyfinDisplayPath({})).toThrow('Storages repository is not configured.')
+  })
+
   it('serves each browsing genre and Other from the instance origin', async () => {
     const genres = await createJellyfinMusicGenres(
       { musicGenreGraph: async () => new Map() },
@@ -239,6 +267,22 @@ describe('playing a proxied film for a Jellyfin client', () => {
     expect(calls[0]!.headers.get('Cookie')).toBe('session=secret')
     expect(calls[0]!.headers.get('Range')).toBe('bytes=0-3')
     expect(calls[0]!.headers.get('If-Range')).toBe('"v1"')
+  })
+
+  it('[spec: cloud-drives/playback-line-chosen] reads from the region of the play target without telling the drive', async () => {
+    const reads: [string, Headers][] = []
+    const fetchPlayTarget = createJellyfinPlayTargetFetch({
+      storedFileProxy: createStoredFileProxy(vi.fn(), undefined, (region) => async (_url, init) => {
+        reads.push([region, new Headers(init?.headers)])
+        return new Response('film')
+      }),
+    })
+    await fetchPlayTarget('https://drive.example.test/film.mp4', {
+      method: 'GET',
+      headers: new Headers({ Authorization: 'Bearer drive', 'x-airtrove-relay': 'apac' }),
+      signal: signal(),
+    })
+    expect(reads.map(([region, headers]) => [region, [...headers.keys()]])).toEqual([['apac', ['authorization']]])
   })
 
   it('keeps an open link on a redirect follow with the range and conditional headers', async () => {

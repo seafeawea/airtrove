@@ -115,6 +115,19 @@ export interface Torrent {
   resourceRefExpiresAt?: string
 }
 
+export const RELEASE_REFUSAL_REASONS = [
+  'no-matching-files',
+  'source-refused',
+  'torrent-stalled',
+  'far-shorter-than-film',
+] as const
+export type ReleaseRefusalReason = (typeof RELEASE_REFUSAL_REASONS)[number]
+
+export interface ProbableFake {
+  fileMinutes: number
+  filmMinutes: number
+}
+
 export interface TorrentFull extends Torrent {
   indexer: string
   origin?: ReleaseOrigin | null
@@ -133,6 +146,8 @@ export interface TorrentFull extends Torrent {
   tvdbId: number | null
   track?: string
   durationMs?: number
+  /** [spec: indexing/releases/fake-release-marked] */
+  probableFake?: ProbableFake
 }
 
 /** [spec: requests/manual-ingest-methods] */
@@ -213,6 +228,7 @@ export const SHARE_TRANSFER_FAILURES = [
   'not-on-target',
   'refused',
   'transfer-failed',
+  'far-shorter-than-film',
 ] as const
 export type ShareTransferFailure = (typeof SHARE_TRANSFER_FAILURES)[number]
 
@@ -501,6 +517,7 @@ export const LEFT_OUT_REASONS = [
   'chapter-gap',
   'chapter-count-mismatch',
   'not-wanted-episode',
+  'far-shorter-than-film',
 ] as const
 
 export type LeftOutReason = (typeof LEFT_OUT_REASONS)[number]
@@ -514,6 +531,8 @@ export interface WantedEpisodes {
 export interface LeftOutFile {
   path: string
   reason: LeftOutReason
+  fileMinutes?: number
+  filmMinutes?: number
 }
 
 export type DownloadTaskStatus = DownloadStatus
@@ -533,6 +552,7 @@ export interface DownloadTaskSummary {
   stage?: 'downloading' | 'uploading' | null
   downloadedBytes: number
   storageUploadedBytes: number
+  checkedBytes: number | null
   totalBytes: number | null
   downloadBps: number
   storageUploadBps: number
@@ -583,6 +603,8 @@ export interface DownloadSummary extends Omit<DownloadTaskSummary, 'sourceUri' |
   resourceKey: string
   resourceKind: 'search_result'
   leftOutFiles: LeftOutFile[]
+  updatedAt: string
+  completedAt: string | null
 }
 
 export interface DownloadFile {
@@ -641,6 +663,7 @@ export interface AdminDownloadTask {
   totalBytes: number | null
   downloadedBytes: number
   storageUploadedBytes: number
+  checkedBytes: number | null
   downloadBps: number
   storageUploadBps: number
   connections: number | null
@@ -648,6 +671,7 @@ export interface AdminDownloadTask {
   pausable: boolean
   error: string | null
   failureCode: DownloadFailureCode | null
+  leftOutFiles: LeftOutFile[]
   createdAt: string
   updatedAt: string
   completedAt: string | null

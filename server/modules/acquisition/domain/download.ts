@@ -17,6 +17,7 @@ export interface DownloadSpec {
   /** [spec: requests/season-share-episodes] */
   episodes?: WantedEpisodes
   sizeBytes?: number
+  acceptsShortFilm?: boolean
 }
 
 export interface DownloadRecord {
@@ -34,6 +35,7 @@ export interface DownloadRecord {
   stage: 'downloading' | 'uploading' | null
   downloadedBytes: number
   storageUploadedBytes: number
+  checkedBytes: number | null
   totalBytes: number | null
   downloadBps: number
   storageUploadBps: number
@@ -85,6 +87,7 @@ export function newDownloadRecord(input: NewDownloadInput, now = new Date()): Do
     stage: null,
     downloadedBytes: 0,
     storageUploadedBytes: 0,
+    checkedBytes: null,
     totalBytes: null,
     downloadBps: 0,
     storageUploadBps: 0,

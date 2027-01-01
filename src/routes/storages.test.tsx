@@ -26,6 +26,7 @@ const sampleStorages: StorageSummary[] = [
     directories: {},
     capacityBytes: null,
     forcePathStyle: true,
+    playbackRoute: null,
     isDefault: true,
     isEnabled: true,
     credentialsConfigured: true,
@@ -46,6 +47,7 @@ const sampleStorages: StorageSummary[] = [
     directories: {},
     capacityBytes: null,
     forcePathStyle: true,
+    playbackRoute: null,
     isDefault: false,
     isEnabled: true,
     credentialsConfigured: true,
@@ -66,6 +68,7 @@ const sampleStorages: StorageSummary[] = [
     directories: {},
     capacityBytes: null,
     forcePathStyle: true,
+    playbackRoute: null,
     isDefault: false,
     isEnabled: true,
     credentialsConfigured: true,
@@ -86,6 +89,7 @@ const sampleStorages: StorageSummary[] = [
     directories: {},
     capacityBytes: null,
     forcePathStyle: true,
+    playbackRoute: null,
     isDefault: false,
     isEnabled: true,
     credentialsConfigured: true,
@@ -294,6 +298,16 @@ function media(id: number, title: string, kind: MediaSearchItem['kind'] = 'movie
   }
 }
 
+async function openStorageMenu(name: string) {
+  const card = await screen.findByRole('article', { name })
+  fireEvent.click(within(card).getByRole('button', { name: /^More for|的更多操作$/ }))
+  return within(await screen.findByRole('menu'))
+}
+
+async function openEditSheet(name: string, action = 'Edit storage') {
+  fireEvent.click((await openStorageMenu(name)).getByRole('menuitem', { name: action }))
+}
+
 describe('StoragesPage', () => {
   it('shows a single Add storage button when no storages are configured', async () => {
     server.use(
@@ -499,19 +513,160 @@ describe('StoragesPage', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Storages' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add storage' })).toBeInTheDocument()
     const primary = screen.getByRole('article', { name: 'Primary S3' })
-    expect(within(primary).getByText('/downloads · Main storage; new content goes here')).toBeInTheDocument()
-    expect(within(primary).getByText(/^Connected · checked /)).toBeInTheDocument()
+    expect(within(primary).getByText('/downloads')).toBeInTheDocument()
+    expect(within(primary).getByText('Main')).toBeInTheDocument()
+    expect(within(primary).getByText('Connected')).toBeInTheDocument()
     const zpan = screen.getByRole('article', { name: 'Personal ZPan' })
     expect(within(zpan).getByText('/movies')).toBeInTheDocument()
     expect(within(zpan).getByText('Connection not checked')).toBeInTheDocument()
     expect(within(screen.getByRole('article', { name: 'Archive GDrive' })).getByText('/')).toBeInTheDocument()
     expect(within(screen.getByRole('article', { name: 'Media OneDrive' })).getByText('/media')).toBeInTheDocument()
 
-    fireEvent.click(within(zpan).getByRole('button', { name: 'More for Personal ZPan' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Check connection' }))
+    fireEvent.click((await openStorageMenu('Personal ZPan')).getByRole('menuitem', { name: 'Check connection' }))
+    expect(await within(zpan).findByText('Connected')).toBeInTheDocument()
     await waitFor(() => {
       expect(probedId).toBe(sampleStorages[1]!.id)
     })
+  })
+
+  it('keeps the line selectable when Quark cannot discard test data', async () => {
+    const drive = { ...driveStorage('quark-open', 'Quark Open', 'quark'), uploadRoute: 'direct' as const }
+    server.use(...storagesApi([drive]))
+    renderApp('/admin/storages')
+    fireEvent.click((await openStorageMenu('Quark Open')).getByRole('menuitem', { name: 'Upload line' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Upload line' }))
+    expect(dialog.getByText(/cannot cancel test uploads/)).toBeVisible()
+    expect(dialog.getByRole('button', { name: 'Test all lines' })).toBeDisabled()
+    expect(dialog.getByRole('radio', { name: /Southeast Asia/ })).toBeEnabled()
+  })
+
+  it('[spec: upload-lines/choose] measures uploads from the selected node and changes only the upload line', async () => {
+    const drive = {
+      ...driveStorage('01950000-0000-7000-8000-00000000000a', 'UC Drive', 'uc'),
+      playbackRoute: 'airtrove' as const,
+      uploadRoute: 'direct' as const,
+    }
+    const patchBodies: Array<{ id: string; body: Record<string, unknown> }> = []
+    const tested: string[] = []
+    server.use(
+      ...storagesApi([drive], { patchBodies }),
+      http.get('/api/downloaders', () =>
+        HttpResponse.json({
+          items: [
+            { id: 'nas', description: 'NAS', enabled: true, healthStatus: 'online' },
+            { id: 'north', description: 'Northern node', enabled: true, healthStatus: 'online' },
+          ],
+        }),
+      ),
+      http.post(`/api/storages/${drive.id}/upload-tests`, async ({ request }) => {
+        const { downloaderId, route } = (await request.json()) as { downloaderId: string; route: string }
+        tested.push(`${downloaderId}-${route}`)
+        if (route === 'direct') return HttpResponse.json({}, { status: 502 })
+        return HttpResponse.json({
+          elapsedMs: route === 'apac-se' ? 1000 : 2000,
+          sizeBytes: 4194304,
+          colo: route === 'apac-se' ? 'HKG' : null,
+        })
+      }),
+    )
+    renderApp('/admin/storages')
+    fireEvent.click((await openStorageMenu('UC Drive')).getByRole('menuitem', { name: 'Upload line' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Upload line' })
+    const line = (name: RegExp) => within(dialog).getByRole('radio', { name })
+    expect(line(/Direct to the drive.*In use/)).toBeChecked()
+    const picker = await within(dialog).findByText('NAS')
+    fireEvent.click(picker)
+    const northern = await screen.findByRole('option', { name: 'Northern node' })
+    fireEvent.pointerDown(northern, { pointerType: 'mouse', button: 0 })
+    fireEvent.click(northern, { detail: 1 })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Test all lines' }))
+    await waitFor(() => expect(line(/Southeast Asia/)).toHaveAccessibleName(/Fastest.*HKG.*1.00 s/))
+    expect(line(/Direct to the drive/)).toHaveAccessibleName(/Upload failed/)
+    expect(tested).toHaveLength(10)
+    expect(tested.every((value) => value.startsWith('north-'))).toBe(true)
+    expect(patchBodies).toEqual([])
+    fireEvent.click(line(/Southeast Asia/))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to this line' }))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(patchBodies).toEqual([{ id: drive.id, body: { uploadRoute: 'apac-se' } }])
+    fireEvent.click((await openStorageMenu('UC Drive')).getByRole('menuitem', { name: 'Upload line' }))
+    expect(await screen.findByRole('radio', { name: /Southeast Asia.*In use/ })).toBeChecked()
+  })
+
+  it('[spec: upload-lines/choose] stops testing when the node cannot upload a sample', async () => {
+    const drive = {
+      ...driveStorage('01950000-0000-7000-8000-00000000000a', 'UC Drive', 'uc'),
+      uploadRoute: 'direct' as const,
+    }
+    let calls = 0
+    server.use(
+      ...storagesApi([drive]),
+      http.get('/api/downloaders', () =>
+        HttpResponse.json({ items: [{ id: 'nas', description: 'NAS', enabled: true, healthStatus: 'online' }] }),
+      ),
+      http.post(`/api/storages/${drive.id}/upload-tests`, () => {
+        calls++
+        return HttpResponse.json({}, { status: 409 })
+      }),
+    )
+    renderApp('/admin/storages')
+    fireEvent.click((await openStorageMenu('UC Drive')).getByRole('menuitem', { name: 'Upload line' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Upload line' })
+    await within(dialog).findByText('NAS')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Test all lines' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('unavailable or out of date')
+    expect(calls).toBe(1)
+  })
+
+  it('[spec: cloud-drives/playback-line-tested] times the lines five at a time, marks the fastest and switches only when asked', async () => {
+    const drive = {
+      ...driveStorage('01950000-0000-7000-8000-00000000000a', 'PikPak', 'pikpak'),
+      playbackRoute: 'airtrove' as const,
+    }
+    const patchBodies: Array<{ id: string; body: Record<string, unknown> }> = []
+    const timed: string[] = []
+    let releaseFirstBatch = () => {}
+    const firstBatch = new Promise<void>((resolve) => {
+      releaseFirstBatch = resolve
+    })
+    server.use(
+      ...storagesApi([sampleStorages[0]!, drive], { patchBodies }),
+      http.get(`/api/storages/${drive.id}/playback-sample`, async ({ request }) => {
+        const route = new URL(request.url).searchParams.get('route')!
+        timed.push(route)
+        await firstBatch
+        if (route === 'direct') return HttpResponse.error()
+        if (route === 'oc') return new HttpResponse(null, { status: 502 })
+        return HttpResponse.arrayBuffer(new ArrayBuffer(route === 'apac-se' ? 30_000_000 : 1000))
+      }),
+    )
+    renderApp('/admin/storages')
+
+    const bucketMenu = await openStorageMenu('Primary S3')
+    expect(bucketMenu.queryByRole('menuitem', { name: 'Playback line' })).not.toBeInTheDocument()
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    fireEvent.click((await openStorageMenu('PikPak')).getByRole('menuitem', { name: 'Playback line' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Playback line' })
+    const line = (name: RegExp) => within(dialog).getByRole('radio', { name })
+    expect(line(/Through Airtrove \(default\).*In use/)).toBeChecked()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Test all lines' }))
+    await waitFor(() => expect(timed).toHaveLength(5))
+    expect(within(dialog).getAllByLabelText('Testing')).toHaveLength(5)
+    releaseFirstBatch()
+    await waitFor(() => expect(line(/Southeast Asia/)).toHaveAccessibleName(/Fastest/))
+    expect([...timed].sort()).toEqual(
+      ['direct', 'airtrove', 'wnam', 'enam', 'weur', 'eeur', 'apac', 'apac-ne', 'apac-se', 'oc'].sort(),
+    )
+    expect(line(/Directly/)).toHaveAccessibleName(/Browser cannot time it/)
+    expect(line(/Oceania/)).toHaveAccessibleName(/Could not read/)
+    expect(patchBodies).toEqual([])
+
+    fireEvent.click(line(/Southeast Asia/))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Switch to this line' }))
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    expect(patchBodies).toEqual([{ id: drive.id, body: { playbackRoute: 'apac-se' } }])
   })
 
   it('re-authorizes a ZPan storage in a popup and saves the new authorization', async () => {
@@ -537,8 +692,7 @@ describe('StoragesPage', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
 
     renderApp('/admin/storages')
-    fireEvent.click(await screen.findByRole('button', { name: 'More for Personal ZPan' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet('Personal ZPan')
     fireEvent.click(await screen.findByRole('button', { name: /re-authorize|重新授权/i }))
     expect(open).toHaveBeenCalledWith('', 'zpan-authorization', expect.any(String))
     await waitFor(() =>
@@ -579,6 +733,7 @@ describe('StoragesPage', () => {
       directories: {},
       capacityBytes: null,
       forcePathStyle: true,
+      playbackRoute: null,
       isDefault: true,
       isEnabled: true,
       credentialsConfigured: true,
@@ -663,6 +818,7 @@ describe('StoragesPage', () => {
       directories: {},
       capacityBytes: null,
       forcePathStyle: true,
+      playbackRoute: null,
       isDefault: true,
       isEnabled: true,
       credentialsConfigured: true,
@@ -763,6 +919,7 @@ describe('StoragesPage', () => {
       directories: {},
       capacityBytes: null,
       forcePathStyle: true,
+      playbackRoute: null,
       isDefault: true,
       isEnabled: true,
       credentialsConfigured: true,
@@ -869,6 +1026,7 @@ describe('StoragesPage', () => {
       directories: {},
       capacityBytes: null,
       forcePathStyle: true,
+      playbackRoute: null,
       isDefault: true,
       isEnabled: true,
       credentialsConfigured: true,
@@ -969,8 +1127,7 @@ describe('StoragesPage', () => {
 
     renderApp('/admin/storages')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'More for Personal ZPan' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet('Personal ZPan')
     const nameInput = await screen.findByDisplayValue('Personal ZPan')
     expect(screen.getByRole('button', { name: /re-authorize|重新授权/i })).toBeTruthy()
 
@@ -1047,29 +1204,60 @@ describe('StoragesPage', () => {
 
     const card = await screen.findByRole('article', { name: 'Media OneDrive' })
     expect(await within(card).findByText('Nearly full')).toBeInTheDocument()
-    expect(within(card).getByText('0.92 TB used · 92%')).toBeInTheDocument()
-    expect(within(card).getByText('1 TB total · 80 GB free')).toBeInTheDocument()
+    expect(within(card).getByText('/ 1 TB', { exact: false })).toBeInTheDocument()
     expect(
       within(card).getByRole('img', {
-        name: 'Films 610 GB, Series 250 GB, Music 40 GB, Books 4 GB, Unidentified 20 GB',
+        name: 'Films 610 GB, Series 250 GB, Music 40 GB, Books 4 GB, Unidentified 20 GB, Other 20 GB',
       }),
     ).toBeInTheDocument()
-    expect(within(card).getByText('2 not identified')).toBeInTheDocument()
-    expect(within(card).getByText(/^Scanned yesterday · 128 files imported/)).toBeInTheDocument()
-    expect(within(card).getByRole('link', { name: 'Match them' })).toHaveAttribute(
+    expect(within(card).getByRole('link', { name: '2 not identified' })).toHaveAttribute(
       'href',
       `/admin/storages?match=1&storage=${drive.id}`,
     )
-
     const bucket = screen.getByRole('article', { name: 'Primary S3' })
-    expect(within(bucket).getByText('3 GB used')).toBeInTheDocument()
-    expect(within(bucket).getByText('This storage reports no total size')).toBeInTheDocument()
+    expect(within(bucket).getByRole('img', { name: 'Films 3 GB' })).toBeInTheDocument()
     expect(within(bucket).queryByText('Nearly full')).not.toBeInTheDocument()
-    expect(
-      within(bucket).getByText(
-        `Last scanned ${dayjs(now - 10 * 86_400_000).format('MMM D')} · 1,204 files imported · all identified`,
-      ),
-    ).toBeInTheDocument()
+    expect(within(bucket).getByText(`Last scanned ${dayjs(now - 10 * 86_400_000).format('MMM D')}`)).toBeInTheDocument()
+
+    fireEvent.click((await openStorageMenu('Media OneDrive')).getByRole('menuitem', { name: 'Scan details' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'Scan of Media OneDrive' }))
+    expect(dialog.getByText('Added 128 · Unidentified 2')).toBeInTheDocument()
+  })
+
+  it('shows the account apart from the folder, and the folder as one plain path [spec: storages/capacity-by-kind]', async () => {
+    const drive: StorageSummary = { ...sampleStorages[2]!, folderPath: 'bolab / media' }
+    server.use(...storagesApi([drive], { usage: usageReport([usageEntry(drive.id, { name: 'Tester', tier: 'vip' })]) }))
+    renderApp('/admin/storages')
+    const card = within(await screen.findByRole('article', { name: drive.name }))
+    expect(await card.findByText('Tester')).toBeInTheDocument()
+    expect(card.getByText('VIP')).toBeInTheDocument()
+    expect(card.getByText('/bolab/media')).toBeInTheDocument()
+  })
+
+  it('shows on the card whether a drive plays directly or through a relay, and opens its lines [spec: cloud-drives/playback-line-tested]', async () => {
+    const relayed: StorageSummary = {
+      ...driveStorage('01950000-0000-7000-8000-00000000000b', '123 Pan', '123pan'),
+      playbackRoute: 'apac-se',
+      cookieCloud: true,
+    }
+    server.use(...storagesApi([sampleStorages[0]!, relayed]))
+    renderApp('/admin/storages')
+    const direct = within(await screen.findByRole('article', { name: 'Primary S3' }))
+    expect(direct.getByRole('img', { name: 'Playback line: Directly from the drive' })).toBeInTheDocument()
+    const card = within(screen.getByRole('article', { name: '123 Pan' }))
+    fireEvent.click(card.getByRole('button', { name: 'Playback line: Through Southeast Asia' }))
+    const lines = within(await screen.findByRole('dialog', { name: 'Playback line' }))
+    expect(lines.getByRole('radio', { name: /Southeast Asia/ })).toBeChecked()
+    expect(lines.queryByRole('radio', { name: /Directly/ })).not.toBeInTheDocument()
+  })
+
+  it('marks a storage over its quota [spec: storages/capacity-by-kind]', async () => {
+    const drive = sampleStorages[2]!
+    const usage = usageReport([{ ...usageEntry(drive.id), totalBytes: 15 * GB, usedBytes: 570 * GB }])
+    server.use(...storagesApi([drive], { usage }))
+    renderApp('/admin/storages')
+    const card = within(await screen.findByRole('article', { name: drive.name }))
+    expect(await card.findByText('Over quota')).toBeInTheDocument()
   })
 
   it('pairs each unidentified file with the guesses, and matches or skips it [spec: library/match-workspace]', async () => {
@@ -1467,6 +1655,7 @@ describe('StoragesPage', () => {
       directories: {},
       capacityBytes: null,
       forcePathStyle: true,
+      playbackRoute: null,
       isDefault: true,
       isEnabled: true,
       credentialsConfigured: true,
@@ -1645,7 +1834,7 @@ describe('StoragesPage', () => {
     await waitFor(() => expect(scanBodies).toEqual([{ storageId: drive.id }]))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(await within(card).findByText('Scanning…')).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: 'Scanning' })).toBeDisabled()
+    expect(within(card).getByRole('button', { name: 'View progress' })).toBeEnabled()
   })
 
   it('shows full rescan progress and stops before the next batch without losing the result [spec: library/scan-progress]', async () => {
@@ -1686,9 +1875,10 @@ describe('StoragesPage', () => {
       }),
     )
     const { queryClient } = renderApp('/admin/storages')
-    const card = within(await screen.findByRole('article', { name: drive.name }))
-    fireEvent.click(card.getByRole('button', { name: 'More for Personal ZPan' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Full rescan' }))
+    fireEvent.click((await openStorageMenu(drive.name)).getByRole('menuitem', { name: 'Full rescan' }))
+    const row = within(screen.getByRole('article', { name: drive.name }))
+    fireEvent.click(await row.findByRole('button', { name: 'View progress' }))
+    const card = within(await screen.findByRole('dialog', { name: `Scan of ${drive.name}` }))
     expect(await card.findByText('Movies/2026')).toBeVisible()
     expect(requests).toEqual([{ storageId: drive.id, mode: 'full' }])
     expect(card.getByText('Full rescan')).toBeVisible()
@@ -1717,10 +1907,10 @@ describe('StoragesPage', () => {
     scan.finishedAt = new Date(now).toISOString()
     const live = createLiveEventHandler(queryClient)
     await act(() => live.resync())
-    expect(await card.findByText(/· cancelled/)).toBeVisible()
+    expect(await card.findByText(/^Cancelled · Added 1,200/)).toBeVisible()
     expect(card.getByText('Elapsed 1:05')).toBeVisible()
     expect(card.getByText('1,200')).toBeVisible()
-    expect(card.getByRole('button', { name: 'Scan' })).toBeEnabled()
+    expect(row.getByText('Scan', { selector: 'button' })).toBeInTheDocument()
     expect(card.queryByRole('button', { name: 'Cancelling…' })).toBeNull()
     live.dispose()
   })
@@ -1750,9 +1940,10 @@ describe('StoragesPage', () => {
       http.delete('/api/storage-scans/new', () => new HttpResponse(null, { status: 409 })),
     )
     const { queryClient } = renderApp('/admin/storages')
-    expect(await screen.findByText('Waiting to scan…')).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: 'View progress' }))
+    expect(await within(await screen.findByRole('dialog')).findByText('Waiting to scan…')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel scan' }))
-    expect(await screen.findByText('Stopping before the next batch')).toBeVisible()
+    expect(await within(screen.getByRole('dialog')).findByText('Stopping before the next batch')).toBeVisible()
     scan.id = 'new'
     scan.cancelRequested = false
     const live = createLiveEventHandler(queryClient)
@@ -1806,7 +1997,9 @@ describe('StoragesPage', () => {
     )
     const { queryClient } = renderApp('/admin/storages')
     const live = createLiveEventHandler(queryClient)
-    const card = within(await screen.findByRole('article', { name: first.name }))
+    const row = within(await screen.findByRole('article', { name: first.name }))
+    fireEvent.click(await row.findByRole('button', { name: 'View progress' }))
+    const card = within(await screen.findByRole('dialog', { name: `Scan of ${first.name}` }))
     expect(await card.findByText('Incremental scan')).toBeVisible()
     expect(card.getByText('Drive change log')).toBeVisible()
     expect(card.queryByText('Last folder')).toBeNull()
@@ -1824,8 +2017,8 @@ describe('StoragesPage', () => {
 
     Object.assign(scans[0]!, { status: 'completed', unidentifiedCount: 1, finishedAt: new Date(now).toISOString() })
     await act(() => live.resync())
-    expect(await card.findByRole('link', { name: 'Match them' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Cancel scan' })).toBeEnabled()
+    expect(await row.findByText('1 not identified')).toBeInTheDocument()
+    expect(card.queryByRole('button', { name: 'Cancel scan' })).toBeNull()
     expect(usage).toHaveBeenCalledTimes(2)
     expect(files).toHaveBeenCalledTimes(2)
     live.dispose()
@@ -1909,12 +2102,9 @@ describe('StoragesPage', () => {
 
     const card = await screen.findByRole('article', { name: 'Primary S3' })
     expect(await within(card).findByText('Nearly full')).toBeInTheDocument()
-    expect(within(card).getByText(/1 TB total/u)).toBeInTheDocument()
-    expect(within(card).getByText(/80 GB free/u)).toBeInTheDocument()
-    expect(within(card).queryByText('This storage reports no total size')).not.toBeInTheDocument()
+    expect(within(card).getByText('/ 1 TB', { exact: false })).toBeInTheDocument()
 
-    fireEvent.click(within(card).getByRole('button', { name: 'More for Primary S3' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet('Primary S3')
 
     const capacityInput = await screen.findByLabelText('Capacity limit (optional)')
     expect(capacityInput).toHaveValue(1)
@@ -2008,9 +2198,7 @@ describe('StoragesPage', () => {
     renderApp('/admin/storages')
     expect(await screen.findByText(primary.name)).toBeInTheDocument()
 
-    const moreButtons = screen.getAllByRole('button', { name: new RegExp(primary.name) })
-    fireEvent.click(moreButtons[0]!)
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet(primary.name)
 
     expect(await screen.findByText('Basics & status')).toBeInTheDocument()
     expect(screen.getByText('Location & folders')).toBeInTheDocument()
@@ -2025,7 +2213,7 @@ describe('StoragesPage', () => {
       expect(patchedBody?.directories).toMatchObject({ movie: 'Cinema' })
     })
 
-    fireEvent.click(screen.getByRole('link', { name: 'Routing rules' }))
+    fireEvent.click(await screen.findByRole('link', { name: 'Routing rules' }))
     expect(await screen.findByText('Target storage for film downloads')).toBeInTheDocument()
     expect(screen.getByText('Target storage for audiobook downloads')).toBeInTheDocument()
     expect(screen.getByText(`${secondary.name} › /movies/Music/...`)).toBeInTheDocument()
@@ -2051,10 +2239,9 @@ describe('StoragesPage', () => {
     )
 
     renderApp('/admin/storages')
-    expect(await screen.findByText('/Media / Archive')).toBeInTheDocument()
+    expect(await screen.findByText('/Media/Archive')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: `More for ${gdrive.name}` }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet(gdrive.name)
 
     expect(await screen.findByText('Destination folder')).toBeInTheDocument()
     expect(screen.queryByLabelText('Target folder ID')).not.toBeInTheDocument()
@@ -2065,8 +2252,7 @@ describe('StoragesPage', () => {
     expect(screen.queryByLabelText('Refresh Token')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    fireEvent.click(screen.getByRole('button', { name: `More for ${onedrive.name}` }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet(onedrive.name)
     expect(await screen.findByText('Destination folder')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Update credentials' }))
@@ -2113,8 +2299,7 @@ describe('StoragesPage', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
 
     renderApp('/admin/storages')
-    fireEvent.click(await screen.findByRole('button', { name: `More for ${alipan.name}` }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet(alipan.name)
     expect(await screen.findByText('/Media')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Update credentials' }))
@@ -2161,10 +2346,8 @@ describe('StoragesPage', () => {
     )
     renderApp('/admin/storages')
     const card = await screen.findByRole('article', { name: 'Quark Drive' })
-    expect(within(card).getByText('Free')).toBeInTheDocument()
-    expect(within(card).getByRole('status')).toHaveTextContent(
-      'Quark limits free accounts to low-resolution (480p) playback. Higher resolutions require Quark SVIP.',
-    )
+    fireEvent.click(await within(card).findByRole('button', { name: 'Free' }))
+    expect(await screen.findByText('Free accounts play in low resolution (480p) only')).toBeInTheDocument()
   })
 
   it('hides the Quark playback notice for paid, unknown, or non-Quark storages and normalizes free tier casing [spec: cloud-drives/quark-free-playback]', async () => {
@@ -2200,9 +2383,7 @@ describe('StoragesPage', () => {
     )
     renderApp('/admin/storages')
     const upperCard = await screen.findByRole('article', { name: 'Quark Upper' })
-    expect(within(upperCard).getByRole('status')).toHaveTextContent(
-      'Quark limits free accounts to low-resolution (480p) playback. Higher resolutions require Quark SVIP.',
-    )
+    expect(await within(upperCard).findByRole('button', { name: 'Free' })).toBeInTheDocument()
     for (const name of [
       'Quark SVIP',
       'Quark VIP',
@@ -2213,10 +2394,10 @@ describe('StoragesPage', () => {
       'UC Drive',
       '123 Pan',
     ]) {
-      const card = screen.getByRole('article', { name })
-      expect(within(card).queryByText(/Quark limits free accounts/u)).toBeNull()
+      const card = await screen.findByRole('article', { name })
+      expect(within(card).queryByRole('button', { name: /^(Free|VIP|SVIP|trial)$/ })).toBeNull()
     }
-    expect(within(screen.getByRole('article', { name: 'Quark SVIP' })).getByText('SVIP')).toBeInTheDocument()
+    expect(within(await screen.findByRole('article', { name: 'Quark SVIP' })).getByText('SVIP')).toBeInTheDocument()
     expect(within(screen.getByRole('article', { name: 'Quark VIP' })).getByText('VIP')).toBeInTheDocument()
     expect(within(screen.getByRole('article', { name: 'UC Drive' })).getByText('Free')).toBeInTheDocument()
     expect(within(screen.getByRole('article', { name: '123 Pan' })).getByText('Free')).toBeInTheDocument()
@@ -2248,10 +2429,8 @@ describe('StoragesPage', () => {
     try {
       renderApp('/admin/storages')
       const card = await screen.findByRole('article', { name: '夸克网盘' })
-      expect(within(card).getByText('免费版')).toBeInTheDocument()
-      expect(within(card).getByRole('status')).toHaveTextContent(
-        '夸克网盘免费版仅支持播放低画质（480p）转码，更高清晰度需要夸克超级会员。',
-      )
+      fireEvent.click(await within(card).findByRole('button', { name: '免费版' }))
+      expect(await screen.findByText('免费版只能播放低画质（480p）')).toBeInTheDocument()
     } finally {
       if (previousLanguage === null) localStorage.removeItem('language')
       else localStorage.setItem('language', previousLanguage)
@@ -2273,8 +2452,7 @@ describe('StoragesPage', () => {
       }),
     )
     renderApp('/admin/storages')
-    fireEvent.click(await screen.findByRole('button', { name: `More for ${gdrive.name}` }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet(gdrive.name)
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a folder' }))
     const films = await screen.findByRole('button', { name: 'Films' })
     expect(listingBodies[0]).toEqual({
@@ -2284,17 +2462,17 @@ describe('StoragesPage', () => {
       bucket: 'folder_root',
       parent: 'folder_root',
     })
-    expect(screen.getByRole('button', { name: 'Media / Archive' })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByRole('button', { name: 'Media/Archive' })).toHaveAttribute('aria-current', 'true')
     expect(document.body.textContent).not.toContain('folder_root')
 
     fireEvent.click(films)
-    expect(await screen.findByText('/Media / Archive / Films')).toBeInTheDocument()
+    expect(await screen.findByText('/Media/Archive/Films')).toBeInTheDocument()
     const notice = screen.getByRole('status')
     expect(notice).toHaveTextContent(folderChangeNotice)
     expect(notice).not.toHaveTextContent(folderChangePlaybackNotice)
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(patchBodies).toHaveLength(1))
-    expect(patchBodies[0]?.body).toMatchObject({ bucket: 'f-films', folderPath: 'Media / Archive / Films' })
+    expect(patchBodies[0]?.body).toMatchObject({ bucket: 'f-films', folderPath: 'Media/Archive/Films' })
   })
 
   it('names an unknown Google Drive folder as selected and saves its subfolder with an ellipsis [spec: storages/edit-decluttered]', async () => {
@@ -2309,18 +2487,17 @@ describe('StoragesPage', () => {
       }),
     )
     renderApp('/admin/storages')
-    fireEvent.click(await screen.findByRole('button', { name: `More for ${gdrive.name}` }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet(gdrive.name)
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a folder' }))
     const films = await screen.findByRole('button', { name: 'Films' })
     expect(screen.getByRole('button', { name: 'Selected folder' })).toHaveAttribute('aria-current', 'true')
     expect(document.body.textContent).not.toContain('folder_root')
 
     fireEvent.click(films)
-    expect(await screen.findByText('/… / Films')).toBeInTheDocument()
+    expect(await screen.findByText('/…/Films')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(patchBodies).toHaveLength(1))
-    expect(patchBodies[0]?.body).toMatchObject({ bucket: 'f-films', folderPath: '… / Films' })
+    expect(patchBodies[0]?.body).toMatchObject({ bucket: 'f-films', folderPath: '…/Films' })
   })
 
   it('shows the folder change notice for OneDrive without the Google Drive sentence and hides it when going back [spec: storages/edit-decluttered]', async () => {
@@ -2333,8 +2510,7 @@ describe('StoragesPage', () => {
       }),
     )
     renderApp('/admin/storages')
-    fireEvent.click(await screen.findByRole('button', { name: `More for ${onedrive.name}` }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet(onedrive.name)
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a folder' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Films' }))
     const notice = screen.getByRole('status')
@@ -2357,8 +2533,7 @@ describe('StoragesPage', () => {
       }),
     )
     renderApp('/admin/storages')
-    fireEvent.click(await screen.findByRole('button', { name: `More for ${onedrive.name}` }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet(onedrive.name)
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a folder' }))
     await waitFor(() => expect(listingBodies).toHaveLength(1))
     fireEvent.click(screen.getByRole('button', { name: 'Use root' }))
@@ -2389,8 +2564,7 @@ describe('StoragesPage', () => {
       }),
     )
     renderApp('/admin/storages')
-    fireEvent.click(await screen.findByRole('button', { name: `More for ${onedrive.name}` }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet(onedrive.name)
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a folder' }))
     expect(await screen.findByText('The drive refused the sign-in.')).toBeInTheDocument()
     expect(screen.getAllByText('/media').length).toBeGreaterThan(0)
@@ -2427,15 +2601,13 @@ describe('StoragesPage', () => {
       }),
     )
     renderApp('/admin/storages')
-    fireEvent.click(await screen.findByRole('button', { name: 'More for Empty OneDrive' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet('Empty OneDrive')
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a folder' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Films' }))
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    fireEvent.click(await screen.findByRole('button', { name: 'More for Disabled OneDrive' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet('Disabled OneDrive')
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a folder' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Films' }))
     expect(await screen.findByRole('status')).toHaveTextContent(folderChangeNotice)
@@ -2449,8 +2621,7 @@ describe('StoragesPage', () => {
       }),
     )
     renderApp('/admin/storages')
-    fireEvent.click(await screen.findByRole('button', { name: `More for ${s3.name}` }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit storage' }))
+    await openEditSheet(s3.name)
     const input = await screen.findByLabelText('Path prefix')
     fireEvent.change(input, { target: { value: 'media2' } })
     const notice = screen.getByRole('status')
@@ -2479,8 +2650,7 @@ describe('StoragesPage', () => {
     await i18n.changeLanguage('zh-CN')
     try {
       renderApp('/admin/storages')
-      fireEvent.click(await screen.findByRole('button', { name: `${onedrive.name} 的更多操作` }))
-      fireEvent.click(await screen.findByRole('menuitem', { name: '编辑存储' }))
+      await openEditSheet(onedrive.name, '编辑存储')
       fireEvent.click(await screen.findByRole('button', { name: '选择文件夹' }))
       fireEvent.click(await screen.findByRole('button', { name: 'Films' }))
       expect(await screen.findByRole('status')).toHaveTextContent(

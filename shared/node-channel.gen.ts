@@ -242,6 +242,10 @@ downloadId: string
 stage: ("downloading" | "uploading" | "queued")
 storageUploadedLength: Aria2Number
 storageUploadSpeed: Aria2Number
+/**
+ * aria2 encodes every number as a decimal string.
+ */
+checkedLength?: string
 }
 /**
  * The node has hashes to report and no permit that lasts.
@@ -323,7 +327,7 @@ offset: number
 length: number
 }
 /**
- * A JSON-RPC 2.0 request for one of aria2's methods.
+ * A JSON-RPC 2.0 request for an aria2 method or an instance-only upload test.
  * 
  * This interface was referenced by `NodeChannel`'s JSON-Schema
  * via the `definition` "RpcRequest".
@@ -483,6 +487,20 @@ type: "task.abort"
 attachmentId: string
 downloadId: string
 reason: string
+}
+/**
+ * Single argument of the instance-only airtrove.testUpload RPC for a node advertising upload_test. PUT size bytes of the repeated hex-decoded seed to a signed part URL. Success returns elapsedMs and colo.
+ * 
+ * This interface was referenced by `NodeChannel`'s JSON-Schema
+ * via the `definition` "UploadTest".
+ */
+export interface UploadTest {
+seed: string
+size: number
+url: string
+headers: {
+[k: string]: string
+}
 }
 /**
  * This interface was referenced by `NodeChannel`'s JSON-Schema
