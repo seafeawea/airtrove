@@ -312,7 +312,11 @@ function RequestCard({ request, onRemove }: { request: RequestSummary; onRemove:
   const { t, i18n } = useTranslation()
   const progress = request.stage === 'downloading' ? requestProgress(request) : null
   const playable = request.stage === 'downloading' || request.stage === 'completed'
-  const removable = request.stage === 'completed'
+  const removable =
+    request.stage === 'completed' ||
+    (request.status === 'approved' &&
+      request.stage !== 'downloading' &&
+      (request.kind === 'movie' || request.kind === 'tv'))
   const href = requestHref(request)
   const facts = [
     kindLabel(request, t),
@@ -357,7 +361,7 @@ function RequestCard({ request, onRemove }: { request: RequestSummary; onRemove:
         {removable ? (
           <button
             type="button"
-            aria-label={t('requestRemove')}
+            aria-label={t(request.stage === 'completed' ? 'requestRemove' : 'requestStop')}
             onClick={onRemove}
             className={cn(
               'absolute top-2 right-2 grid size-8 place-items-center rounded-full bg-shade/80 text-ink shadow-[0_4px_12px_color-mix(in_srgb,var(--shadow)_40%,transparent)] backdrop-blur-md transition-all duration-200 hover:bg-shade hover:text-danger',
@@ -391,14 +395,17 @@ function RequestCard({ request, onRemove }: { request: RequestSummary; onRemove:
 function RemoveRequestDialog({ request, onClose }: { request: RequestSummary | null; onClose: () => void }) {
   const { t } = useTranslation()
   const remove = useRemoveRequest()
+  const stopping = request?.status === 'approved'
   return (
     <Dialog open={request !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{t('requestRemoveTitle')}</DialogTitle>
-          <DialogDescription>{request?.title}</DialogDescription>
+          <DialogTitle>{t(stopping ? 'requestStop' : 'requestRemoveTitle')}</DialogTitle>
+          <DialogDescription>
+            {request?.title} {request?.seasonNumber != null && `S${request.seasonNumber}`}
+          </DialogDescription>
         </DialogHeader>
-        <p className="text-[14px] text-ink-2">{t('requestRemoveLead')}</p>
+        <p className="text-[14px] text-ink-2">{t(stopping ? 'requestStopLead' : 'requestRemoveLead')}</p>
         <DialogFooter>
           <Button type="button" variant="secondary" onClick={onClose}>
             {t('cancel')}
@@ -419,7 +426,7 @@ function RemoveRequestDialog({ request, onClose }: { request: RequestSummary | n
             }
           >
             {remove.isPending ? <LoaderCircle className="animate-spin" /> : null}
-            {t('requestRemove')}
+            {t(stopping ? 'requestStop' : 'requestRemove')}
           </Button>
         </DialogFooter>
       </DialogContent>

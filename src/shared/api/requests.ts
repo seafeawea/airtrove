@@ -34,6 +34,28 @@ export async function listRequests(input: {
   }
 }
 
+export async function stopTitleRequests(userId: string, mediaKey: string, seasons: Set<number | null>) {
+  const matching = new Map<string, RequestSummary>()
+  for (let page = 1; ; page++) {
+    const { items, total } = await listRequests({ requestedByUserId: userId, page, pageSize: 50 })
+    for (const item of items) {
+      if (
+        item.requester.id === userId &&
+        item.mediaKey === mediaKey &&
+        item.status !== 'rejected' &&
+        (item.seasonNumber === null || seasons.has(item.seasonNumber))
+      ) {
+        matching.set(item.id, item)
+      }
+    }
+    if (page * 50 >= total || !items.length) break
+  }
+  for (const item of matching.values()) {
+    if (item.status === 'approved' && item.download) await cancelRequest(item.id)
+    else await removeRequest(item.id)
+  }
+}
+
 export function createRequest(
   input: {
     mediaKey: string

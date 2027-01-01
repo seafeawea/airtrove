@@ -49,7 +49,29 @@ function posterTitles(region: HTMLElement): string[] {
 describe('Films & Series → Library', () => {
   it('reviews all pages of a series and retries only the failed episode with the chosen storage policy', async () => {
     const calls: string[] = []
+    const season = {
+      mediaKey: 'tmdb:tv:42',
+      requester: { id: 'admin-1' },
+      status: 'approved',
+      download: { status: 'completed' },
+      seasonNumber: 1,
+    }
     server.use(
+      http.get('/api/requests', () =>
+        HttpResponse.json({
+          items: [
+            { ...season, id: 's1' },
+            { ...season, id: 's2', seasonNumber: 2 },
+            { ...season, id: 'other', requester: { id: 'user-2' } },
+          ],
+          pagination: { page: 1, totalPages: 1, totalItems: 3 },
+          counts: { active: 3, completed: 0, rejected: 0, pending: 0, attention: 0 },
+        }),
+      ),
+      http.put('/api/requests/:id/cancellation', ({ params }) => {
+        calls.push(`stop:${params.id}`)
+        return new HttpResponse(null, { status: 204 })
+      }),
       http.get('/api/library-titles', () =>
         HttpResponse.json(paged({ items: [libraryTitle(media(42, 'Example', 'tv'))], genres: [] })),
       ),
@@ -65,7 +87,7 @@ describe('Films & Series → Library', () => {
       }),
       http.delete('/api/media-files/:id', ({ request, params }) => {
         calls.push(`${params.id}:${new URL(request.url).searchParams.get('storedObject')}`)
-        return new HttpResponse(null, { status: calls.length === 2 ? 409 : 204 })
+        return new HttpResponse(null, { status: calls.length === 3 ? 409 : 204 })
       }),
     )
     renderApp('/films', { role: 'admin' })
@@ -77,8 +99,9 @@ describe('Films & Series → Library', () => {
     expect(await screen.findByText(/1 failed/)).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /episode2/ })).toBeChecked()
     fireEvent.click(screen.getByText('Remove from library only'))
+    fireEvent.click(screen.getByLabelText(/Withdraw my requests/))
     fireEvent.click(screen.getByText('Confirm removal'))
-    await waitFor(() => expect(calls).toEqual(['ep1:delete', 'ep2:delete', 'ep2:keep']))
+    await waitFor(() => expect(calls).toEqual(['stop:s1', 'ep1:delete', 'ep2:delete', 'ep2:keep']))
   })
   it('lists the drive and filters it by kind, keeping the choice in the address [spec: library/kind-filter]', async () => {
     const dune = media(693134, 'Dune: Part Two', 'movie', ['Science Fiction'])

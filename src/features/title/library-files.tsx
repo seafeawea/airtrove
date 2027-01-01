@@ -4,7 +4,9 @@ import { Ellipsis } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+import { useAuth } from '@/app/providers/auth'
 import { listTitleFiles, removeTitleFile } from '@/shared/api/library'
+import { stopTitleRequests } from '@/shared/api/requests'
 import { queryKeys } from '@/shared/lib/query-keys'
 import { formatBytes } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
@@ -34,6 +36,8 @@ export function LibraryFiles({ title }: { title: LibraryTitle }) {
 function FileDialog({ title, label, close }: { title: LibraryTitle; label: string; close: () => void }) {
   const { t } = useTranslation()
   const client = useQueryClient()
+  const { user } = useAuth()
+  const [stopRequests, setStopRequests] = useState(true)
   const [selected, setSelected] = useState<string[]>([])
   const [review, setReview] = useState<'keep' | 'delete' | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
@@ -57,6 +61,18 @@ function FileDialog({ title, label, close }: { title: LibraryTitle; label: strin
   async function confirm() {
     if (!review || busy || !chosen.length) return
     setProgress(0)
+    if (stopRequests) {
+      try {
+        await stopTitleRequests(user.id, title.mediaKey, new Set(chosen.map((file) => file.seasonNumber)))
+      } catch {
+        toast.error(t('filesStopFailed'))
+        setProgress(null)
+        return
+      } finally {
+        void client.invalidateQueries({ queryKey: queryKeys.requests.root })
+        void client.invalidateQueries({ queryKey: queryKeys.downloadTasksRoot })
+      }
+    }
     const failures: string[] = []
     const removed = new Set<string>()
     for (const file of chosen) {
@@ -143,6 +159,18 @@ function FileDialog({ title, label, close }: { title: LibraryTitle; label: strin
               <p role="alert" className="text-destructive">
                 {t('filesFailed', { count: failed })}
               </p>
+            )}
+            {review && (
+              <label className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={stopRequests}
+                  disabled={busy}
+                  onChange={(event) => setStopRequests(event.target.checked)}
+                />
+                {t(title.kind === 'movie' ? 'filesStopMovie' : 'filesStopSeason')}
+              </label>
             )}
             <DialogFooter>
               {review ? (

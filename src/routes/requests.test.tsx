@@ -489,7 +489,8 @@ describe('requests', () => {
     expect(waiting).toHaveTextContent('No release passes the rules')
     expect(downloading).toHaveTextContent('640 B / 1000 B')
     expect(screen.queryByRole('button', { name: 'List' })).toBeNull()
-    expect(within(grid).queryAllByRole('button')).toEqual([])
+    expect(within(waiting).getByRole('button', { name: 'Stop automatic downloads' })).toBeInTheDocument()
+    expect(within(downloading).queryByRole('button', { name: 'Stop automatic downloads' })).toBeNull()
 
     fireEvent.click(within(tabs).getByRole('button', { name: /Recently added/ }))
     const added = await screen.findByRole('region', { name: 'Recently added' })
