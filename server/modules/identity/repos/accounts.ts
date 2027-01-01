@@ -83,6 +83,59 @@ export function createAccounts(
       return signedIn.headers
     },
 
+    async issueCode(id, digest, hint, expiresAt) {
+      const now = Date.now()
+      await db.$client.batch([
+        db.$client.prepare('DELETE FROM registration_codes WHERE expires_at <= ?').bind(Date.now()),
+        db.$client
+          .prepare(
+            'INSERT INTO registration_codes (id,digest,hint,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+          )
+          .bind(id, digest, hint, expiresAt, now, now),
+      ])
+    },
+    async listCodes(now) {
+      const rows = await db.$client
+        .prepare(
+          'SELECT id,hint,expires_at AS expiresAt FROM registration_codes WHERE deleted_at IS NULL AND expires_at > ? ORDER BY expires_at DESC',
+        )
+        .bind(now)
+        .all<{ id: string; hint: string; expiresAt: number }>()
+      return rows.results
+    },
+    async revokeCode(id) {
+      await db.$client.prepare('DELETE FROM registration_codes WHERE id = ?').bind(id).run()
+    },
+    async hasCode(digest, now) {
+      return Boolean(
+        await db.$client
+          .prepare('SELECT id FROM registration_codes WHERE deleted_at IS NULL AND digest = ? AND expires_at > ?')
+          .bind(digest, now)
+          .first(),
+      )
+    },
+    async registerWithCode(input, digest, cap) {
+      const context = await instance().$context
+      const passwordHash = await context.password.hash(input.password)
+      const now = Date.now()
+      const id = generateUuidV7(now)
+      const [created] = await db.$client.batch([
+        db.$client
+          .prepare(`INSERT INTO users (id,name,email,email_verified,role,disabled,must_change_password,created_at,updated_at)
+          SELECT ?,?,?,0,'user',0,0,?,? FROM registration_codes
+          WHERE deleted_at IS NULL AND digest=? AND expires_at>? AND (? IS NULL OR (SELECT count(*) FROM users WHERE removed_at IS NULL) < ?)
+          AND NOT EXISTS (SELECT 1 FROM users WHERE lower(email)=?)`)
+          .bind(id, input.name, input.email, now, now, digest, now, cap, cap, input.email),
+        db.$client
+          .prepare(`INSERT INTO accounts (id,account_id,provider_id,user_id,password,created_at,updated_at)
+          SELECT ?,id,'credential',id,?,?,? FROM users WHERE id=?`)
+          .bind(generateUuidV7(now), passwordHash, now, now, id),
+        db.$client
+          .prepare('DELETE FROM registration_codes WHERE digest=? AND EXISTS (SELECT 1 FROM users WHERE id=?)')
+          .bind(digest, id),
+      ])
+      return created.meta.changes === 1
+    },
     async createMember(input) {
       const context = await instance().$context
       const passwordHash = await context.password.hash(input.password)

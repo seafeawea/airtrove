@@ -29,6 +29,11 @@ export interface Accounts {
   setupRequired(): Promise<boolean>
   createFirstAdministrator(account: NewAccount, headers: Headers): Promise<Headers | null>
   createMember(account: NewAccount): Promise<string>
+  issueCode(id: string, digest: string, hint: string, expiresAt: number): Promise<void>
+  listCodes(now: number): Promise<Array<{ id: string; hint: string; expiresAt: number }>>
+  revokeCode(id: string): Promise<void>
+  hasCode(digest: string, now: number): Promise<boolean>
+  registerWithCode(input: NewAccount, digest: string, cap: number | null): Promise<boolean>
   signIn(email: string, password: string, headers: Headers): Promise<Headers | null>
   replacePassword(userId: string, password: string): Promise<boolean>
   readonly passwordResetByEmail: boolean

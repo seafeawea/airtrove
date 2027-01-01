@@ -1,10 +1,10 @@
 import { zValidator } from '@hono/zod-validator'
 import { readConfig } from '@server/config'
 import { problem } from '@server/kernel/http'
-import { assertWithinLimit } from '@server/modules/platform'
+import { assertWithinLimit, editionState } from '@server/modules/platform'
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { MIN_PASSWORD_LENGTH } from '../domain/credentials'
+import { hashSecret, MIN_PASSWORD_LENGTH } from '../domain/credentials'
 import { getInterfaceLanguage } from '../usecases/account'
 import { chooseOwnPassword, SamePasswordError, setUpFirstAdministrator } from '../usecases/accounts'
 import { acceptInvitation, InvitationUnusableError, readInvitation } from '../usecases/invitations'
@@ -110,5 +110,22 @@ authRoutes.post(
     }
   },
 )
+
+const registerSchema = setupSchema.extend({
+  code: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{22}$/),
+})
+authRoutes.post('/auth/register-with-code', zValidator('json', registerSchema), async (c) => {
+  if (!acceptsOrigin(readConfig(c.env), c.req.header('Origin'))) return c.body(null, 403)
+  const deps = c.get('deps')
+  const { code, name, email, password } = c.req.valid('json')
+  const digest = await hashSecret(code)
+  if (!(await deps.accounts.hasCode(digest, Date.now()))) return c.body(null, 400)
+  const cap = (await editionState(deps)).cap('members')
+  const created = await deps.accounts.registerWithCode({ name, email: email.toLowerCase(), password }, digest, cap)
+  return created ? c.body(null, 201) : c.body(null, 409)
+})
 
 authRoutes.on(['GET', 'POST'], '/auth/*', (c) => c.get('deps').accounts.handle(c.req.raw))

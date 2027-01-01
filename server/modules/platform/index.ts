@@ -48,6 +48,7 @@ export {
   assertProFeature,
   assertWithinLimit,
   type EditionCounts,
+  editionState,
   getEditionSummary,
   isPro,
   ProRequiredError,

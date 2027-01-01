@@ -178,6 +178,20 @@ export const passkey = sqliteTable(
   (table) => [index('passkeys_user_idx').on(table.userId), index('passkeys_credential_idx').on(table.credentialID)],
 )
 
+export const registrationCodes = sqliteTable(
+  'registration_codes',
+  {
+    id: text('id').primaryKey(),
+    digest: text('digest').notNull(),
+    hint: text('hint').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    deletedAt: integer('deleted_at'),
+  },
+  (table) => [uniqueIndex('registration_codes_digest_unique').on(table.digest).where(sql`deleted_at IS NULL`)],
+)
+
 export const userInvitations = sqliteTable(
   'user_invitations',
   {

@@ -42,6 +42,11 @@ function setup(options: { mailer?: boolean; pro?: boolean; members?: MemberRecor
     getSession: vi.fn(),
     setupRequired: vi.fn(async () => false),
     createFirstAdministrator: vi.fn(async () => null),
+    issueCode: vi.fn(),
+    listCodes: vi.fn(),
+    revokeCode: vi.fn(),
+    hasCode: vi.fn(),
+    registerWithCode: vi.fn(),
     createMember: vi.fn(async (account) => {
       created += 1
       const id = `invited-${created}`

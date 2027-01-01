@@ -58,6 +58,33 @@ async function setUpAdmin(testEnv: TestEnv) {
   return sessionCookieFrom(response)
 }
 
+it('only admins issue registration codes and each code creates one ordinary member', async () => {
+  const cookie = await setUpAdmin(env)
+  const path = '/api/invitations/codes'
+  const issue = async () => {
+    const result = await post(path, {}, { cookie })
+    expect(result.status).toBe(201)
+    return ((await result.json()) as { code: string }).code
+  }
+  const code = await issue()
+  const member = { name: 'Friend', email: 'friend@app.test', password: 'sample-password' }
+  const register = (token: string, email = member.email) =>
+    post('/auth/register-with-code', { ...member, email, code: token })
+  expect((await register(code)).status).toBe(201)
+  expect((await register(code, 'second@app.test')).status).toBe(400)
+  const session = sessionCookieFrom(
+    await post('/auth/sign-in/email', { email: member.email, password: member.password }),
+  )
+  expect((await post(path, {}, { cookie: session })).status).toBe(403)
+  const second = await issue()
+  expect((await register(second)).status).toBe(409)
+  const list = await request(path, { cookie })
+  const { items } = (await list.json()) as { items: { id: string }[] }
+  expect(items).toHaveLength(1)
+  expect((await request(`${path}/${items[0]?.id}`, { cookie, method: 'DELETE' })).status).toBe(204)
+  expect((await register(second, 'second@app.test')).status).toBe(400)
+})
+
 interface Invitation {
   id: string
   memberId: string

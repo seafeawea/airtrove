@@ -9,6 +9,7 @@ import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { deviceName } from '@/features/account/account-settings'
 import { AdminBar, AdminMain } from '@/features/admin/admin-ui'
+import { InviteCodes } from '@/features/auth/invite-codes'
 import { useProGate } from '@/features/license/pro-gate'
 import {
   AddMemberDialog,
@@ -86,7 +87,7 @@ export function UsersPage() {
     <>
       <AdminBar title={t('navAdminUsers')} />
       <AdminMain>
-        <div className="mb-3.5 flex items-center gap-2.5">
+        <div className="mb-3.5 flex flex-wrap items-center gap-2.5">
           <h2 className="flex items-baseline gap-2.5 font-bold text-[15px] text-ink">
             {t('usersMembersHeading')}
             {members.data ? (
@@ -95,6 +96,7 @@ export function UsersPage() {
               </small>
             ) : null}
           </h2>
+          <InviteCodes />
           <button
             type="button"
             onClick={() => (gate.allowsMore('members') ? setAdding(true) : null)}

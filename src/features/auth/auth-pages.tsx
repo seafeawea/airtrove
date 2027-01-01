@@ -3,6 +3,7 @@ import { KeyRound } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate } from 'react-router'
+import { ApiError, apiResponse, jsonBody } from '@/shared/api/client'
 import { authClient } from '@/shared/lib/auth-client'
 import {
   AuthRequestError,
@@ -23,6 +24,8 @@ function useRefreshSession() {
 }
 
 export function LoginPage() {
+  const [registering, setRegistering] = useState(false)
+  const [registered, setRegistered] = useState(false)
   const { t } = useTranslation()
   const location = useLocation()
   const refreshSession = useRefreshSession()
@@ -62,8 +65,22 @@ export function LoginPage() {
     if (code !== 'AUTH_CANCELLED' && code !== 'ERROR_CEREMONY_ABORTED') setFailure('passkey')
   }
 
+  if (registering)
+    return (
+      <RegisterWithCode
+        back={() => setRegistering(false)}
+        done={(address) => {
+          setEmail(address)
+          setPassword('')
+          setFailure(null)
+          setRegistered(true)
+          setRegistering(false)
+        }}
+      />
+    )
   return (
     <AuthLayout title={t('authSignIn')}>
+      {registered && <AuthNotice tone="ok">{t('codeRegistered')}</AuthNotice>}
       {passwordChanged && !failure ? <AuthNotice tone="ok">{t('authResetDone')}</AuthNotice> : null}
       {failure === 'credentials' ? <AuthNotice tone="error">{t('authInvalidCredentials')}</AuthNotice> : null}
       {locked ? <AuthNotice tone="error">{t('authLocked')}</AuthNotice> : null}
@@ -112,6 +129,70 @@ export function LoginPage() {
         </>
       )}
       <AuthFoot>{t('authNoAccount')}</AuthFoot>
+      <button
+        type="button"
+        className="font-semibold text-sm text-brand hover:underline"
+        onClick={() => setRegistering(true)}
+      >
+        {t('codeRegister')}
+      </button>
+    </AuthLayout>
+  )
+}
+
+function RegisterWithCode({ back, done }: { back: () => void; done: (email: string) => void }) {
+  const { t } = useTranslation()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    const email = String(fields.get('email')).trim()
+    setPending(true)
+    setError('')
+    try {
+      await apiResponse('/auth/register-with-code', t('codeInvalid'), jsonBody(Object.fromEntries(fields)))
+      done(email)
+    } catch (failure) {
+      setError(
+        failure instanceof ApiError && failure.status === 409
+          ? t('codeConflict')
+          : failure instanceof ApiError && failure.status === 400
+            ? t('codeInvalid')
+            : t('authSomethingWrong'),
+      )
+      setPending(false)
+    }
+  }
+  return (
+    <AuthLayout title={t('codeRegister')}>
+      {error && <AuthNotice tone="error">{error}</AuthNotice>}
+      <AuthForm onSubmit={submit} noValidate={false}>
+        <AuthField
+          name="code"
+          label={t('codeInput')}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          required
+        />
+        <AuthField name="name" label={t('authName')} autoComplete="name" maxLength={100} required />
+        <AuthField name="email" label={t('authEmail')} type="email" autoComplete="email" required />
+        <AuthField
+          name="password"
+          label={t('authNewPassword')}
+          type="password"
+          hint={t('authPasswordHint')}
+          minLength={MIN_PASSWORD_LENGTH}
+          maxLength={128}
+          autoComplete="new-password"
+          required
+        />
+        <SubmitButton pending={pending}>{t('codeRegister')}</SubmitButton>
+      </AuthForm>
+      <button type="button" disabled={pending} className="text-sm text-ink-2 hover:underline" onClick={back}>
+        {t('authBackToSignIn')}
+      </button>
     </AuthLayout>
   )
 }
