@@ -218,7 +218,7 @@ afterEach(() => {
 
 describe('web player', () => {
   it('switches OneDrive lines at the current time and returns to direct playback on error', async () => {
-    const reports = serveFilm({})
+    const reports = serveFilm({ workerOrigin: 'https://airtrove.xzszqgjs.workers.dev' })
     server.use(http.get('/api/media-files/:id/sg-route', () => HttpResponse.json({ available: true })))
     const view = renderApp(`/watch/movie/${DUNE}`, { role: 'user' })
     const select = await screen.findByLabelText('Playback route')
@@ -227,12 +227,12 @@ describe('web player', () => {
     video.currentTime = 120
     fireEvent.timeUpdate(video)
     fireEvent.change(select, { target: { value: 'sg' } })
-    expect(video.src).toContain('?line=sg')
+    expect(video.getAttribute('src')).toBe('/api/media-files/f-1080/stream?line=sg')
     video.currentTime = 0
     fireEvent.loadedMetadata(video)
     expect(video.currentTime).toBe(120)
     fireEvent.error(video)
-    expect(video.src).not.toContain('?line=')
+    expect(video.getAttribute('src')).toBe('/api/media-files/f-1080/stream')
     expect(screen.getByText(/Relay unavailable/)).toBeInTheDocument()
     view.unmount()
     await waitFor(() => expect(reports.at(-1)?.stopped).toBe(true))
@@ -1106,6 +1106,7 @@ function version(id: string, tech: MediaFileTech, episodeNumber: number | null =
 }
 
 function serveFilm(options: {
+  workerOrigin?: string
   subtitles?: ExternalSubtitle[]
   embeddedTracks?: EmbeddedTrack[]
   playback?: Partial<PlaybackState>
@@ -1176,7 +1177,12 @@ function serveFilm(options: {
             : {
                 ...noAvailability(`tmdb:movie:${DUNE}`),
                 state: 'available',
-                versions: [version('f-1080', options.tech ?? mp4)],
+                versions: [
+                  {
+                    ...version('f-1080', options.tech ?? mp4),
+                    links: { stream: `${options.workerOrigin ?? ''}/api/media-files/f-1080/stream` },
+                  },
+                ],
               },
         ],
       }),

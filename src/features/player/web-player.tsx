@@ -183,8 +183,12 @@ export function WebPlayer(props: WebPlayerProps) {
   )
 }
 
+function sessionMediaUrl(url: string) {
+  return url.replace(/^https:\/\/airtrove\.xzszqgjs\.workers\.dev\/api\//i, '/api/')
+}
+
 function PlayerSurface({
-  src: originalSrc,
+  src: sourceUrl,
   sizeBytes,
   title,
   subtitle,
@@ -231,7 +235,8 @@ function PlayerSurface({
   })
   const [fellBack, setFellBack] = useState(false)
   const resumeLine = useRef<{ at: number; paused: boolean } | null>(null)
-  const src = line ? `${originalSrc + (originalSrc.includes('?') ? '&' : '?')}line=${line}` : originalSrc
+  const originalSrc = sessionMediaUrl(sourceUrl)
+  const src = line ? `${originalSrc}${originalSrc.includes('?') ? '&' : '?'}line=${line}` : originalSrc
   const mpvAddress = usePlayAddress(mpv ? (fileId ?? null) : null)
 
   const paused = usePlayer((state) => state.paused)
@@ -875,7 +880,7 @@ function PlayerSurface({
       key={track.id}
       id={`subtitle-${track.id}`}
       kind="subtitles"
-      src={track.links.vtt}
+      src={sessionMediaUrl(track.links.vtt)}
       srcLang={track.language === 'und' ? undefined : track.language}
       label={track.label}
     />
