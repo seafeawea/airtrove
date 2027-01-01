@@ -1,0 +1,15 @@
+[Unit]
+Description=Airtrove signed OneDrive video relay
+After=network-online.target
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -IB /opt/airtrove-video/relay.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryMax=180M
+TasksMax=32
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

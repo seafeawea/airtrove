@@ -18,7 +18,7 @@ import type { MediaFileRecord } from '../ports'
 import { openIndexedFile, openPlaybackSample } from '../usecases/library-files'
 import { issuePlayAddress } from '../usecases/play-addresses'
 import { removeLibraryFileWithStoredObject } from '../usecases/remove-library-file'
-import { InvalidStremioTicketError, verifyStremioTicket } from '../usecases/stremio-ticket'
+import { InvalidStremioTicketError, issueStremioTicket, verifyStremioTicket } from '../usecases/stremio-ticket'
 import type { LibraryEnv } from './env'
 import { libraryFileId } from './schemas'
 
@@ -55,6 +55,20 @@ const listQuerySchema = z
   })
 
 export function registerMediaFileRoutes(routes: Hono<LibraryEnv>) {
+  const singaporeFile = async (c: Context<LibraryEnv>, fileId: string) => {
+    if (
+      !['movie.seafeawea.party', 'test2.seafeawea.party', 'airtrove.xzszqgjs.workers.dev'].includes(
+        new URL(c.req.url).hostname,
+      )
+    )
+      return null
+    const file = await c.get('deps').mediaFilesRepo.get(fileId)
+    return file && (await c.get('deps').storagesRepo?.getEnabled(file.storageId))?.kind === 'onedrive' ? file : null
+  }
+  routes.get('/media-files/:fileId/sg-route', zValidator('param', fileParamsSchema), async (c) => {
+    c.header('Cache-Control', 'private, no-store')
+    return c.json({ available: Boolean(await singaporeFile(c, c.req.valid('param').fileId)) })
+  })
   routes.get('/media-files', requireAdminMiddleware, zValidator('query', listQuerySchema), async (c) => {
     const query = c.req.valid('query')
     const result = await c.get('deps').mediaFilesRepo.list(query)
@@ -79,6 +93,20 @@ export function registerMediaFileRoutes(routes: Hono<LibraryEnv>) {
     if (!params.success) return problem(c, 404, 'not-found', 'File not found')
     const fileId = params.data.fileId
     try {
+      if (!path && c.req.query('line') === 'sg') {
+        const file = await singaporeFile(c, fileId)
+        if (file) {
+          const ticket = await issueStremioTicket(playTicketSecret(c), {
+            kind: 'play',
+            userId: c.get('principal').userId,
+            storageId: file.storageId,
+            objectKey: file.objectKey,
+          })
+          c.header('Cache-Control', 'private, no-store')
+          c.header('Referrer-Policy', 'no-referrer')
+          return c.redirect(`https://test2.seafeawea.party/sg-video/${ticket}`, 302)
+        }
+      }
       const opened = await openIndexedFile(c.get('deps'), credentialsSecret(c), {
         fileId,
         path,
@@ -142,6 +170,11 @@ export function registerPublicPlayRoutes(routes: Hono<LibraryEnv>) {
       throw error
     }
     try {
+      if (
+        c.req.query('sgResolve') === '1' &&
+        (await c.get('deps').storagesRepo?.getEnabled(ticket.storageId))?.kind !== 'onedrive'
+      )
+        return problem(c, 404, 'not-found', 'Play address not found')
       const opening = {
         storageId: ticket.storageId,
         objectKey: ticket.objectKey,

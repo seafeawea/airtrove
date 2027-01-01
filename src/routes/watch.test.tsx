@@ -217,6 +217,28 @@ afterEach(() => {
 })
 
 describe('web player', () => {
+  it('switches OneDrive lines at the current time and returns to direct playback on error', async () => {
+    const reports = serveFilm({})
+    server.use(http.get('/api/media-files/:id/sg-route', () => HttpResponse.json({ available: true })))
+    const view = renderApp(`/watch/movie/${DUNE}`, { role: 'user' })
+    const select = await screen.findByLabelText('Playback route')
+    const video = screen.getByLabelText('Dune: Part Two', { selector: 'video' }) as HTMLVideoElement
+    fireEvent.loadedMetadata(video)
+    video.currentTime = 120
+    fireEvent.timeUpdate(video)
+    fireEvent.change(select, { target: { value: 'sg' } })
+    expect(video.src).toContain('?line=sg')
+    video.currentTime = 0
+    fireEvent.loadedMetadata(video)
+    expect(video.currentTime).toBe(120)
+    fireEvent.error(video)
+    expect(video.src).not.toContain('?line=')
+    expect(screen.getByText(/Relay unavailable/)).toBeInTheDocument()
+    view.unmount()
+    await waitFor(() => expect(reports.at(-1)?.stopped).toBe(true))
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith('airtrove.video-route.')) localStorage.removeItem(key)
+  })
   it('reports every 30 seconds and skips ticks while saving progress', async () => {
     const reports = serveFilm({ playback: { positionSeconds: 30, durationSeconds: 6000, tracked: true } })
     const intervals = vi.spyOn(window, 'setInterval')
@@ -1129,6 +1151,7 @@ function serveFilm(options: {
     ids: { tmdb: String(DUNE), imdb: null, tvdb: null },
   }
   server.use(
+    http.get('/api/media-files/:id/sg-route', () => HttpResponse.json({ available: false })),
     http.get(`/api/catalog/movies/${DUNE}`, () => HttpResponse.json(film)),
     http.get('/api/availability', () =>
       HttpResponse.json({

@@ -484,6 +484,23 @@ describe('availability', () => {
     expect((await apiFetch('/api/library-titles')).status).toBe(401)
   })
 
+  it('only redirects signed-in OneDrive viewers to the fixed Singapore endpoint', async () => {
+    stubS3()
+    const instance = await configureInstance()
+    const { cookie } = await signIn('sg-member', 'user')
+    const film = await indexFile(instance.storage.id, { tmdbId: 550, mediaType: 'movie', fileName: 'Example.mp4' })
+    const root = `https://movie.seafeawea.party/api/media-files/${film.id}`
+    const src = `${root}/stream?line=sg`
+    expect((await apiFetch(src)).status).toBe(401)
+    expect(await (await apiFetch(`${root}/sg-route`, { cookie })).json()).toEqual({ available: false })
+    await env.DB.prepare("UPDATE storages SET kind = 'onedrive' WHERE id = ?").bind(instance.storage.id).run()
+    expect(await (await apiFetch(`${root}/sg-route`, { cookie })).json()).toEqual({ available: true })
+    const response = await apiFetch(src, { cookie, redirect: 'manual' })
+    expect(response.status).toBe(302)
+    expect(response.headers.get('Location')).toMatch(/^https:\/\/test2\.seafeawea\.party\/sg-video\/[\w-]+\.[\w-]{43}$/)
+    expect(response.headers.get('Cache-Control')).toContain('no-store')
+  })
+
   it('hands an external player a play address that works without the session [spec: title/play-address]', async () => {
     stubS3()
     const instance = await configureInstance()

@@ -1,6 +1,6 @@
 import type { EmbeddedTrack, ExternalSubtitle } from '@shared/types/library'
 import type { PlaybackState } from '@shared/types/shelf'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Container,
   createPlayer,
@@ -50,7 +50,9 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router'
+import { useAuth } from '@/app/providers/auth'
 import { type PlaybackTitle, reportPlayback } from '@/shared/api'
+import { apiRequest } from '@/shared/api/client'
 import { usePlayAddress } from '@/shared/lib/hooks/use-availability-queries'
 import { useLeaveBack } from '@/shared/lib/hooks/use-leave-back'
 import { useEmbeddedTracks } from '@/shared/lib/hooks/use-playback-queries'
@@ -182,7 +184,7 @@ export function WebPlayer(props: WebPlayerProps) {
 }
 
 function PlayerSurface({
-  src,
+  src: originalSrc,
   sizeBytes,
   title,
   subtitle,
@@ -204,6 +206,32 @@ function PlayerSurface({
   const store = usePlayer()
   const videoRef = useRef<HTMLVideoElement>(null)
   const mpv = Boolean(fileId) && inJellyfinDesktop()
+  const { user } = useAuth()
+  const preference = `airtrove.video-route.${user.id}`
+  const sgAvailable =
+    useQuery({
+      queryKey: ['playback-lines', user.id, fileId],
+      queryFn: () =>
+        apiRequest<{ available: boolean }>(
+          `/api/media-files/${encodeURIComponent(fileId ?? '')}/sg-route`,
+          'Playback route unavailable',
+        ),
+      enabled: !!fileId && !mpv,
+      retry: false,
+      refetchOnWindowFocus: false,
+    }).data?.available ?? false
+  const [line, setLine] = useState(() => {
+    if (!fileId || mpv) return ''
+    try {
+      const saved = localStorage.getItem(preference) ?? ''
+      return saved === 'sg' ? saved : ''
+    } catch {
+      return ''
+    }
+  })
+  const [fellBack, setFellBack] = useState(false)
+  const resumeLine = useRef<{ at: number; paused: boolean } | null>(null)
+  const src = line ? `${originalSrc + (originalSrc.includes('?') ? '&' : '?')}line=${line}` : originalSrc
   const mpvAddress = usePlayAddress(mpv ? (fileId ?? null) : null)
 
   const paused = usePlayer((state) => state.paused)
@@ -762,8 +790,36 @@ function PlayerSurface({
     if (next && !nextDismissed) goNext()
   }
 
+  function switchLine(value: string, fallback = false) {
+    if (line === value) return
+    const video = videoRef.current
+    resumeLine.current ??= { at: video?.currentTime || position.current.time, paused: !fallback && paused }
+    setFellBack(fallback)
+    store.dismissError()
+    setLine(value)
+    if (!fallback) {
+      try {
+        localStorage.setItem(preference, value)
+      } catch {}
+    }
+  }
+
+  function restoreLine(event: SyntheticEvent<HTMLVideoElement>) {
+    const saved = resumeLine.current
+    if (!saved) return
+    resumeLine.current = null
+    const video = event.currentTarget
+    if (saved.at > 0) video.currentTime = saved.at
+    if (saved.paused) video.pause()
+    else void video.play().catch(() => undefined)
+  }
+
   // [spec: cloud-drives/quark-hls-playback] [spec: playback/uc-refused]
   const playHlsInstead = (event: SyntheticEvent<HTMLVideoElement>) => {
+    if (line && !hls) {
+      switchLine('', true)
+      return
+    }
     if (event.currentTarget.error?.code !== MEDIA_ERR_SRC_NOT_SUPPORTED) return
     setProbing(true)
     void probeStream(src).then((outcome) => {
@@ -874,7 +930,7 @@ function PlayerSurface({
           <HlsJsVideo {...mediaProps} source={hlsSource} />
         </Suspense>
       ) : (
-        <Video {...mediaProps} src={src} onError={playHlsInstead} />
+        <Video {...mediaProps} src={src} onLoadedMetadata={restoreLine} onError={playHlsInstead} />
       )}
 
       <Gesture type="tap" pointer="mouse" action="togglePaused" />
@@ -985,13 +1041,33 @@ function PlayerSurface({
           data-interactive
           className="absolute inset-x-0 bottom-0 pb-[max(22px,var(--safe-bottom))] pr-[max(1rem,var(--safe-right))] pl-[max(1rem,var(--safe-left))] sm:pr-[max(1.75rem,var(--safe-right))] sm:pl-[max(1.75rem,var(--safe-left))]"
         >
-          {!mpv && !failed && (
-            <StreamStats
-              key={hls ? 'hls' : src}
-              videoRef={videoRef}
-              sizeBytes={hls ? undefined : sizeBytes}
-              ahead={bufferedAhead(bufferedRanges, time)}
-            />
+          <div className="flex items-center justify-between gap-1">
+            {sgAvailable && !hls ? (
+              <select
+                aria-label={t('relayLine')}
+                className="max-w-[42%] truncate rounded-md bg-shade/80 px-2 py-1 text-base text-ink mouse:text-xs"
+                value={line}
+                onChange={(event) => switchLine(event.target.value)}
+              >
+                <option value="">{t('relayDirect')}</option>
+                <option value="sg">{t('relaySingapore')}</option>
+              </select>
+            ) : (
+              <span />
+            )}
+            {!mpv && !failed && (
+              <StreamStats
+                key={hls ? 'hls' : src}
+                videoRef={videoRef}
+                sizeBytes={hls ? undefined : sizeBytes}
+                ahead={bufferedAhead(bufferedRanges, time)}
+              />
+            )}
+          </div>
+          {fellBack && (
+            <p role="status" className="text-xs text-amber-300">
+              {t('relayFallback')}
+            </p>
           )}
           <ScrubBar
             src={src}
