@@ -484,7 +484,7 @@ describe('availability', () => {
     expect((await apiFetch('/api/library-titles')).status).toBe(401)
   })
 
-  it('only redirects signed-in OneDrive viewers to the fixed Singapore endpoint', async () => {
+  it('keeps signed-in OneDrive playback on the current Singapore proxy origin', async () => {
     stubS3()
     const instance = await configureInstance()
     const { cookie } = await signIn('sg-member', 'user')
@@ -495,10 +495,25 @@ describe('availability', () => {
     expect(await (await apiFetch(`${root}/sg-route`, { cookie })).json()).toEqual({ available: false })
     await env.DB.prepare("UPDATE storages SET kind = 'onedrive' WHERE id = ?").bind(instance.storage.id).run()
     expect(await (await apiFetch(`${root}/sg-route`, { cookie })).json()).toEqual({ available: true })
-    const response = await apiFetch(src, { cookie, redirect: 'manual' })
-    expect(response.status).toBe(302)
-    expect(response.headers.get('Location')).toMatch(/^https:\/\/test2\.seafeawea\.party\/sg-video\/[\w-]+\.[\w-]{43}$/)
-    expect(response.headers.get('Cache-Control')).toContain('no-store')
+    const worker = src.replace('movie.seafeawea.party', 'airtrove.xzszqgjs.workers.dev')
+    for (const host of ['movie.seafeawea.party', 'test2.seafeawea.party']) {
+      for (const response of [
+        await apiFetch(src.replace('movie.seafeawea.party', host), { cookie, redirect: 'manual' }),
+        await apiFetch(worker, { cookie, headers: { 'X-Forwarded-Host': host }, redirect: 'manual' }),
+      ]) {
+        expect(response.status).toBe(302)
+        expect(response.headers.get('Location')).toMatch(/^\/sg-video\/[\w-]+\.[\w-]{43}$/)
+        expect(response.headers.get('Cache-Control')).toContain('no-store')
+      }
+    }
+    for (const host of ['', 'movie.seafeawea.party.example.org']) {
+      const headers = new Headers()
+      if (host) headers.set('X-Forwarded-Host', host)
+      const response = await apiFetch(worker, { cookie, headers, redirect: 'manual' })
+      expect(response.headers.get('Location')).toMatch(
+        /^https:\/\/movie\.seafeawea\.party\/sg-video\/[\w-]+\.[\w-]{43}$/,
+      )
+    }
   })
 
   it('hands an external player a play address that works without the session [spec: title/play-address]', async () => {

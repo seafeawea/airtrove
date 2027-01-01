@@ -104,7 +104,14 @@ export function registerMediaFileRoutes(routes: Hono<LibraryEnv>) {
           })
           c.header('Cache-Control', 'private, no-store')
           c.header('Referrer-Policy', 'no-referrer')
-          return c.redirect(`https://test2.seafeawea.party/sg-video/${ticket}`, 302)
+          // Caddy sends the workers.dev Host upstream but preserves the public host.
+          // Never interpolate a client-supplied host into a bearer-ticket URL.
+          const viaWorker = new URL(c.req.url).hostname === 'airtrove.xzszqgjs.workers.dev'
+          const forwarded = c.req.header('X-Forwarded-Host')
+          const sameOrigin =
+            !viaWorker || forwarded === 'movie.seafeawea.party' || forwarded === 'test2.seafeawea.party'
+          const path = `/sg-video/${ticket}`
+          return c.redirect(sameOrigin ? path : `https://movie.seafeawea.party${path}`, 302)
         }
       }
       const opened = await openIndexedFile(c.get('deps'), credentialsSecret(c), {
