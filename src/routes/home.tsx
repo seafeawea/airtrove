@@ -189,7 +189,7 @@ export function HomePage() {
 }
 
 function ContinueStage({ item }: { item: ContinueWatchingItem }) {
-  const intent = useVideoIntent(item)
+  const intent = useVideoIntent(item, 0, true)
   const { t } = useTranslation()
   const episodeTitle = item.episodeTitle
   const left = timeLeftLabel(item, t)

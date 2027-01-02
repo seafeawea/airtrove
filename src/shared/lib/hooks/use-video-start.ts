@@ -1,7 +1,7 @@
 import { buildTmdbMediaKey } from '@shared/media-key'
 import type { ContinueWatchingItem } from '@shared/types/shelf'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef } from 'react'
 import { useAuth } from '@/app/providers/auth'
 import { getSeasonAvailability, getTitleAvailability } from '@/shared/api'
 import { apiRequest } from '@/shared/api/client'
@@ -9,10 +9,21 @@ import { episodePlay } from '@/shared/lib/episode-play'
 import { inJellyfinDesktop } from '@/shared/lib/jellyfin-desktop'
 import { queryKeys } from '@/shared/lib/query-keys'
 import { titleAction } from '@/shared/lib/title-action'
-import { compareRoutes, routePreference } from '@/shared/lib/video-route'
+import { bestRoute, compareRoutes, routePreference } from '@/shared/lib/video-route'
 
 export const preparedKey = (userId: string, fileId: string) => ['prepared-sg', userId, fileId] as const
-export function useVideoIntent(target: ContinueWatchingItem | string, position = 0) {
+function mayWarm() {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } })
+    .connection
+  return (
+    !document.hidden &&
+    navigator.onLine !== false &&
+    !connection?.saveData &&
+    !connection?.effectiveType?.includes('2g')
+  )
+}
+
+export function useVideoIntent(target: ContinueWatchingItem | string, position = 0, primary = false) {
   const client = useQueryClient()
   const latest = useRef({ target, position })
   useEffect(() => {
@@ -21,7 +32,7 @@ export function useVideoIntent(target: ContinueWatchingItem | string, position =
   const { user } = useAuth()
   async function prepare() {
     const mode = routePreference(user.id)
-    if (mode === '' || inJellyfinDesktop()) return
+    if (mode === '' || inJellyfinDesktop() || !mayWarm()) return
     let fileId: string
     if (typeof target === 'string') fileId = target
     else {
@@ -48,7 +59,7 @@ export function useVideoIntent(target: ContinueWatchingItem | string, position =
         fileId = play.version.id
       }
     }
-    await client.prefetchQuery({
+    const url = await client.fetchQuery({
       queryKey: preparedKey(user.id, fileId),
       staleTime: 45000,
       gcTime: 60000,
@@ -60,30 +71,66 @@ export function useVideoIntent(target: ContinueWatchingItem | string, position =
           { signal },
         )
         if (!route.available || !route.url || !/^\/sg-video\/[\w-]+\.[\w-]{43}$/.test(route.url)) return null
-        if (mode === 'auto') void compareRoutes(user.id, fileId, route.url)
-        // Warm the MP4 index and resume blocks independently of any route probes.
-        const at =
-          typeof target === 'string'
-            ? latest.current.target === target
-              ? latest.current.position
-              : position
-            : target.positionSeconds
-        void fetch(route.url, {
+        return route.url
+      },
+    })
+    if (!url || !mayWarm() || mode !== routePreference(user.id)) return
+    if (mode === 'auto') await compareRoutes(user.id, fileId, url)
+    if (!mayWarm() || mode !== routePreference(user.id) || (mode === 'auto' && bestRoute(user.id) !== 'sg')) return
+    const at =
+      typeof target === 'string'
+        ? latest.current.target === target
+          ? latest.current.position
+          : position
+        : target.positionSeconds
+    const resume = Math.max(0, Math.floor(at))
+    await client.prefetchQuery({
+      queryKey: ['warm-sg', user.id, fileId, resume],
+      staleTime: 45000,
+      gcTime: 60000,
+      retry: false,
+      queryFn: async () => {
+        const response = await fetch(url, {
           method: 'HEAD',
-          headers: { 'X-Airtrove-Resume': String(Math.max(0, Math.floor(at))) },
+          headers: { 'X-Airtrove-Resume': String(resume) },
+          cache: 'no-store',
           credentials: 'omit',
           redirect: 'error',
           referrerPolicy: 'no-referrer',
           signal: AbortSignal.timeout(8000),
-        }).catch(() => undefined)
-        return route.url
+        })
+        if (!response.ok) throw new Error('Video warmup unavailable')
+        return true
       },
     })
   }
   const intent = () => {
     void prepare().catch(() => undefined)
   }
-  return { onPointerEnter: intent, onFocus: intent, onPointerDown: intent }
+  const warmPrimary = useEffectEvent(intent)
+  const key =
+    typeof target === 'string'
+      ? target
+      : [target.kind, target.tmdbId, target.seasonNumber, target.episodeNumber].join(':')
+  const seconds = typeof target === 'string' ? position : target.positionSeconds
+  const warmKey = primary ? JSON.stringify([user.id, key, seconds]) : ''
+  useEffect(() => {
+    if (!warmKey) return
+    const timer = setTimeout(() => warmPrimary(), 650)
+    return () => clearTimeout(timer)
+  }, [warmKey])
+  const hover = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const cancel = () => clearTimeout(hover.current)
+  useEffect(() => () => clearTimeout(hover.current), [])
+  return {
+    onPointerEnter: () => {
+      cancel()
+      hover.current = setTimeout(intent, 300)
+    },
+    onPointerLeave: cancel,
+    onFocus: intent,
+    onPointerDown: intent,
+  }
 }
 
 export type Startup = ((stage: string) => void) & { timings: Record<string, number> }

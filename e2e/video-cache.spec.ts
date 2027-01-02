@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 
 // Synthetic silent PCM in a video element exercises real browser Range requests.
 function fixture() {
@@ -20,7 +20,18 @@ function fixture() {
   return pcm
 }
 
-test('video cache validates each ticket and isolates versions, accounts and sign-out', async ({ page }) => {
+async function withCache(
+  page: Page,
+  run: (tools: {
+    control: (action: string, owner?: string | null) => Promise<number>
+    address: () => string
+    load: () => Promise<boolean>
+    hits: () => number
+    file: Buffer
+    deny: (value: boolean) => void
+    changeVersion: () => void
+  }) => Promise<void>,
+) {
   const file = fixture()
   let tag = '"v1"'
   let hits = 0
@@ -51,7 +62,7 @@ test('video cache validates each ticket and isolates versions, accounts and sign
       return
     }
     res.setHeader('X-Airtrove-Video', 'sg-vps')
-    res.setHeader('Content-Type', 'audio/wav')
+    res.setHeader('Content-Type', req.headers['x-airtrove-resume'] ? 'video/mp4' : 'audio/wav')
     res.setHeader('Accept-Ranges', 'bytes')
     res.setHeader('ETag', tag)
     res.setHeader('Cache-Control', 'private, no-store')
@@ -89,7 +100,7 @@ test('video cache validates each ticket and isolates versions, accounts and sign
         { action, owner },
       )
     let serial = 0
-    function load() {
+    function address() {
       const payload = Buffer.from(
         JSON.stringify({
           kind: 'play',
@@ -100,7 +111,9 @@ test('video cache validates each ticket and isolates versions, accounts and sign
         }),
       ).toString('base64url')
       const ticket = `${payload}.${'x'.repeat(43)}`
-      const url = serial % 2 ? `/sg-video/${ticket}` : `/api/media-files/${ticket}/stream?line=sg`
+      return serial % 2 ? `/sg-video/${ticket}` : `/api/media-files/${ticket}/stream?line=sg`
+    }
+    function load() {
       return page.evaluate(
         (url) =>
           new Promise<boolean>((resolve) => {
@@ -109,7 +122,7 @@ test('video cache validates each ticket and isolates versions, accounts and sign
             video.onerror = () => resolve(false)
             video.src = url
           }),
-        url,
+        address(),
       )
     }
     await page.evaluate(() => {
@@ -123,13 +136,65 @@ test('video cache validates each ticket and isolates versions, accounts and sign
       })
     })
     await control('session', 'member')
+    await run({
+      control,
+      address,
+      load,
+      hits: () => hits,
+      file,
+      deny: (value) => {
+        denied = value
+      },
+      changeVersion: () => {
+        tag = '"v2"'
+      },
+    })
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
+}
+
+test('SG warmup respects disabled caching and supplies unmetered startup blocks [spec: playback/sg-warmup]', async ({
+  page,
+}) => {
+  await withCache(page, async ({ address, control, hits, load }) => {
+    const warmUrl = address()
+    const warm = () =>
+      page.evaluate(async (url) => {
+        await fetch(url, {
+          method: 'HEAD',
+          redirect: 'error',
+          credentials: 'omit',
+          headers: { 'X-Airtrove-Resume': '5040' },
+        })
+      }, warmUrl)
+    await control('disable')
+    await warm()
+    await control('enable')
+    expect(hits()).toBe(0)
+    await warm()
+    await expect.poll(() => control('status')).toBeGreaterThan(0)
+    await expect(page.locator('body')).not.toHaveAttribute('data-network')
+    await expect(page.locator('body')).not.toHaveAttribute('data-local')
+    expect(await load()).toBe(true)
+    await expect
+      .poll(async () => Number(await page.locator('body').getAttribute('data-local')))
+      .toBeGreaterThanOrEqual(1024 * 1024)
+  })
+})
+
+test('video cache validates each ticket and isolates versions, accounts and sign-out [spec: playback/sg-cache]', async ({
+  page,
+}) => {
+  await withCache(page, async ({ control, hits, load, file, deny, changeVersion }) => {
     expect(await load()).toBe(true)
     await expect.poll(() => control('status')).toBe(2)
     await expect(page.locator('body')).toHaveAttribute('data-network', String(file.length))
-    const cold = hits
+    const cold = hits()
     expect(cold).toBeGreaterThan(0)
     expect(await load()).toBe(true)
-    expect(hits).toBe(cold)
+    expect(hits()).toBe(cold)
     await expect(page.locator('body')).toHaveAttribute('data-local', String(file.length))
     await expect(page.locator('body')).toHaveAttribute('data-network', String(file.length))
     await expect(page.locator('body')).not.toHaveAttribute('data-leak', 'yes')
@@ -139,12 +204,12 @@ test('video cache validates each ticket and isolates versions, accounts and sign
     } finally {
       await page.context().setOffline(false)
     }
-    denied = true
+    deny(true)
     expect(await load()).toBe(false)
-    denied = false
-    tag = '"v2"'
+    deny(false)
+    changeVersion()
     expect(await load()).toBe(true)
-    expect(hits).toBeGreaterThan(cold)
+    expect(hits()).toBeGreaterThan(cold)
     await expect.poll(() => control('status')).toBe(4)
     expect(await control('session', 'other')).toBe(0)
     expect(await load()).toBe(true)
@@ -164,8 +229,5 @@ test('video cache validates each ticket and isolates versions, accounts and sign
     await page.evaluate(() => navigator.serviceWorker.controller?.postMessage('simulate-full-disk'))
     expect(await load()).toBe(true)
     expect(await control('status')).toBe(0)
-  } finally {
-    server.closeAllConnections()
-    server.close()
-  }
+  })
 })

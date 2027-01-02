@@ -175,3 +175,17 @@ Feature: Playing
     When a member finishes one in a Jellyfin client
     Then the web shows it as watched
     And marking one watched or unwatched on the web marks it played or unplayed in Jellyfin clients
+
+  @playback/sg-warmup @e2e
+  Scenario: The browser can prepare a Singapore stream before the member presses Play
+    Given a member using the Singapore relay and an MP4 with its index at the start
+    When the browser prepares the film for playback
+    Then it can reuse the first blocks without counting the warmup as live playback traffic
+    And it skips local preloading when the member disables video caching
+
+  @playback/sg-cache @e2e
+  Scenario: A cached video still requires access to the current version
+    Given a member has watched a video through the Singapore relay
+    When the browser requests the same bytes again
+    Then it checks access and the version before reusing local blocks
+    And switching accounts or signing out clears the cached blocks

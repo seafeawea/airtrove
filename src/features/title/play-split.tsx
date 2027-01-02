@@ -51,11 +51,11 @@ export function PlaySplit({
   label?: string
 }) {
   const { t } = useTranslation()
-  const intent = useVideoIntent(version.id, playback?.positionSeconds)
   const preferences = usePlayerPreferences()
   const setDefault = useSetDefaultPlayer()
   const player = effectivePlayer(preferences.data?.defaultPlayer, webPlayable)
   const external = player !== 'web'
+  const intent = useVideoIntent(version.id, playback?.positionSeconds, !external)
   const address = usePlayAddress(version.id)
   const [devicesOpen, setDevicesOpen] = useState(false)
 

@@ -1,7 +1,8 @@
-// Only same-origin Singapore media GETs are handled. Never persist signed URLs.
 const UNIT = 1024 * 1024
 const DB = 'airtrove-video-v1'
 let opening
+let warming
+let lastPlayback = -Infinity
 function database() {
   if (!opening)
     opening = new Promise((resolve, reject) => {
@@ -45,6 +46,7 @@ async function transaction(write, run) {
 function control(action, owner) {
   return transaction(true, (state, config, blocks, done) => {
     if ((action === 'session' && owner !== state.owner) || action === 'clear' || action === 'disable') {
+      warming?.controller.abort()
       blocks.clear()
       state.generation++
     }
@@ -162,7 +164,7 @@ async function meter(clientId, request) {
   }
 }
 
-async function media(request, clientId) {
+async function media(request, clientId, warmHead) {
   const range = request.headers.get('Range')
   const part = /^bytes=(\d+)-(\d*)$/i.exec(range ?? '')
   if ((range && !part) || request.headers.has('If-Range')) return
@@ -171,7 +173,7 @@ async function media(request, clientId) {
   // An authenticated HEAD follows the same signed redirect as the player.
   // Even a full hit requires a live authorization check and current strong ETag.
   const checking = performance.now()
-  const head = await fetch(request.url, {
+  const head = warmHead ?? await fetch(request.url, {
     method: 'HEAD',
     mode: 'same-origin',
     credentials: 'same-origin',
@@ -190,6 +192,7 @@ async function media(request, clientId) {
     resolveMs: Number(/sg_resolve;dur=([\d.]+)/.exec(head.headers.get('Server-Timing') ?? '')?.[1]),
   })
   const limit = await budget()
+  if (warmHead && (limit < 8 || request.signal.aborted)) return
   let pos = part ? Number(part[1]) : 0
   const end = part?.[2] ? Math.min(size - 1, Number(part[2])) : size - 1
   if (pos > end) return
@@ -202,6 +205,7 @@ async function media(request, clientId) {
   if (range) headers.set('Content-Range', `bytes ${pos}-${end}/${size}`)
   headers.set('X-Airtrove-Local', local ? 'hit' : 'miss')
   const abort = new AbortController()
+  if (warmHead) request.signal.addEventListener('abort', () => abort.abort(), { once: true })
   let reader
   let pending
   let writable = limit > 0
@@ -293,16 +297,75 @@ async function media(request, clientId) {
   return new Response(body, { status: range ? 206 : 200, headers })
 }
 
+function mp4WarmPrefixSize(first) {
+  const view = new DataView(first.buffer, first.byteOffset, first.byteLength)
+  for (let i = 0; i + 8 <= first.length;) {
+    const size = view.getUint32(i)
+    if (size < 8) break
+    const kind = view.getUint32(i + 4)
+    if (kind === 0x6d6f6f76) return Math.min(8, Math.ceil((i + size) / UNIT) + 1) * UNIT
+    if (kind === 0x6d646174) break
+    i += size
+  }
+  return UNIT
+}
+
+async function warm(request, checked) {
+  const head = await checked
+  if (head.status !== 200 || !/^video\/mp4\b/i.test(head.headers.get('Content-Type') ?? '')) return
+  if (performance.now() - lastPlayback < 15000 || warming?.url === request.url) return
+  warming?.controller.abort()
+  const controller = new AbortController()
+  warming = { controller, url: request.url }
+  const timeout = setTimeout(() => controller.abort(), 15000)
+  let reader
+  try {
+    const range = new Request(request.url, {
+      headers: { Range: `bytes=0-${8 * UNIT - 1}` },
+      signal: controller.signal,
+    })
+    const response = await media(range, null, head)
+    if (!response?.body) return
+    reader = response.body.getReader()
+    const first = new Uint8Array(UNIT)
+    let received = 0
+    let wanted = UNIT
+    while (!controller.signal.aborted && received < wanted) {
+      const { value, done } = await reader.read()
+      if (done) break
+      if (received < UNIT) {
+        first.set(value.subarray(0, UNIT - received), received)
+        if (received + value.length >= UNIT) wanted = mp4WarmPrefixSize(first)
+      }
+      received += value.length
+    }
+  } finally {
+    clearTimeout(timeout)
+    if (warming?.controller === controller) warming = null
+    await reader?.cancel().catch(() => {})
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request
-  if (req.method !== 'GET' || req.destination !== 'video') return
+  const hint = req.method === 'HEAD' && req.headers.has('X-Airtrove-Resume')
+  if (!hint && (req.method !== 'GET' || req.destination !== 'video')) return
   const url = new URL(req.url)
   if (url.origin !== self.location.origin) return
+  if (hint) {
+    if (!/^\/sg-video\/[\w-]+\.[\w-]{43}$/.test(url.pathname) || req.redirect !== 'error') return
+    const checked = fetch(req)
+    event.respondWith(checked)
+    event.waitUntil(warm(req, checked).catch(() => {}))
+    return
+  }
   if (
     !url.pathname.startsWith('/sg-video/') &&
     !(url.searchParams.get('line') === 'sg' && /^\/api\/media-files\/[^/]+\/stream$/.test(url.pathname))
   )
     return
+  lastPlayback = performance.now()
+  warming?.controller.abort()
   event.respondWith(
     media(req, event.clientId)
       .catch(() => null)
