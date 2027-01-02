@@ -1330,11 +1330,11 @@ function ReleaseRow({
   async function handleLocalDownload() {
     setSubmitting('local')
     try {
-      const candidate = item.resourceRef ? item : await getTorrentResourceRef(item.links.self, item)
+      const candidate = item.resourceRef ? item : await getTorrentResourceRef(item)
       if (!candidate.resourceRef) throw new Error('Torrent has no resource reference.')
       await startLocalDownload(candidate.resourceRef)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t('downloadSubmitFailed'))
+      toast.error(downloadActionError(error, t('downloadSubmitFailed'), t))
     } finally {
       setSubmitting(null)
     }
@@ -1343,7 +1343,7 @@ function ReleaseRow({
   async function handleDownload(storage: StorageChoice) {
     setSubmitting(storage.id)
     try {
-      const candidate = item.resourceRef ? item : await getTorrentResourceRef(item.links.self, item)
+      const candidate = item.resourceRef ? item : await getTorrentResourceRef(item)
       if (!candidate.resourceRef) throw new Error('Torrent has no resource reference.')
       await createDownload({
         resourceRef: candidate.resourceRef,
@@ -1545,7 +1545,7 @@ function ReleaseIngestMenu({
         else throw new Error(t('ingestFailed'))
         toast.success(t(`ingestSucceeded_${action}`))
       } else if (requestId) {
-        const candidate = item.resourceRef ? item : await getTorrentResourceRef(item.links.self, item)
+        const candidate = item.resourceRef ? item : await getTorrentResourceRef(item)
         if (!candidate.resourceRef) throw new Error('Torrent has no resource reference.')
         await createDownload({ resourceRef: candidate.resourceRef, storageId: destination.storageId, requestId })
         toast.success(t('requestDownloadSubmitted'))

@@ -70,9 +70,13 @@ export function createIngestAttempt(input: {
   return apiRequest('/api/ingest-attempts', 'Failed to bring in the release.', init)
 }
 
-export async function getTorrentResourceRef(self: string, context?: Pick<TorrentFull, 'mediaKey' | 'downloadTarget'>) {
+export async function getTorrentResourceRef({
+  id,
+  mediaKey,
+  downloadTarget,
+}: Pick<TorrentFull, 'id' | 'mediaKey' | 'downloadTarget'>) {
   return apiRequest<Torrent & { resourceRef: string; resourceRefExpiresAt: string }>(
-    `${self}${query({ mediaKey: context?.mediaKey, target: context?.downloadTarget ?? undefined })}`,
+    `/api/torrents/${encodeURIComponent(id)}${query({ mediaKey, target: downloadTarget ?? undefined })}`,
     'Failed to load torrent.',
   )
 }

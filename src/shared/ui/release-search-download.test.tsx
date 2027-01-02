@@ -21,6 +21,44 @@ afterEach(() => {
 })
 
 describe('a release found by a search', () => {
+  it('resolves a Worker link on the signed-in site before submitting to OneDrive [spec: search/release-download-choices]', async () => {
+    serveStorages([{ ...storage(ARCHIVE_STORAGE_ID, 'OneDrive', true), kind: 'onedrive' }])
+    const calls: unknown[] = []
+    server.use(
+      http.get('/api/torrents/:id', ({ request }) => {
+        const url = new URL(request.url)
+        calls.push([
+          url.origin,
+          url.pathname,
+          url.searchParams.get('mediaKey'),
+          url.searchParams.get('target'),
+          request.credentials,
+        ])
+        return HttpResponse.json({ resourceRef: RESOURCE_REF })
+      }),
+      http.post('/api/downloads', async ({ request }) => {
+        calls.push([new URL(request.url).origin, await request.json()])
+        return HttpResponse.json({ id: 'mock', status: 'submitted' }, { status: 201 })
+      }),
+    )
+    const { resourceRef, resourceRefExpiresAt, ...searchResult } = release
+    renderDialog([
+      {
+        ...searchResult,
+        id: 'torrent:123',
+        mediaKey: 'airmeta:book:example',
+        links: { self: 'https://example.workers.dev/api/torrents/torrent%3A123' },
+      },
+    ])
+    await chooseFromDownloadMenu('OneDrive')
+    await waitFor(() =>
+      expect(calls).toEqual([
+        [location.origin, '/api/torrents/torrent%3A123', 'airmeta:book:example', 'ebook', 'include'],
+        [location.origin, { resourceRef: RESOURCE_REF, storageId: ARCHIVE_STORAGE_ID }],
+      ]),
+    )
+  })
+
   it('downloads locally as a file or a magnet, or stores it in a chosen storage, from one menu [spec: search/release-download-choices]', async () => {
     serveStorages([storage(DOWNLOADS_STORAGE_ID, 'Downloads', true), storage(ARCHIVE_STORAGE_ID, 'Archive', false)])
     const submitted: unknown[] = []

@@ -1,3 +1,4 @@
+import { DRIVE_REAUTHORIZATION_MESSAGE } from '@shared/types/storage'
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '@/shared/api'
 import { downloadActionError } from './download-labels'
@@ -9,6 +10,21 @@ function storageFull(problem: Record<string, unknown>) {
 }
 
 describe('downloadActionError', () => {
+  it('distinguishes transport, login, node, drive and release failures [spec: search/release-download-choices]', () => {
+    const label = (error: Error) => downloadActionError(error, 'fallback', t)
+    expect(label(new TypeError('Failed to fetch'))).toBe('downloadNetworkError|')
+    expect(label(new ApiError('Unauthorized', 401))).toBe('downloadSessionExpired|')
+    expect(
+      label(
+        new ApiError('No download node is online to take this download.', 409, { type: '/problems/download-conflict' }),
+      ),
+    ).toBe('downloadNodeOffline|')
+    expect(label(new ApiError('Unavailable', 502, { type: '/problems/downloader-unavailable' }))).toBe(
+      'downloadNodeUnavailable|',
+    )
+    expect(label(new ApiError(DRIVE_REAUTHORIZATION_MESSAGE, 409))).toBe('downloadFailure_authorization|')
+    expect(label(new ApiError('Torrent not found', 404))).toBe('downloadReleaseExpired|')
+  })
   it('[spec: downloads/tasks/routing/storage-full-message] names a full storage', () => {
     const error = storageFull({
       storageName: 'Quark',

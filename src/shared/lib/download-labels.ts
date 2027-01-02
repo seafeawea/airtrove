@@ -1,4 +1,5 @@
 import type { DownloadTaskStatus } from '@shared/types/acquisition'
+import { DRIVE_REAUTHORIZATION_MESSAGE } from '@shared/types/storage'
 import { ApiError } from '@/shared/api'
 import { transferStage } from '@/shared/lib/transfer'
 
@@ -26,6 +27,21 @@ export function peersLabel(
 }
 
 export function downloadActionError(error: unknown, fallback: string, t: MessageTranslate): string {
+  if (error instanceof TypeError && /failed to fetch|networkerror|load failed|fetch failed/i.test(error.message))
+    return t('downloadNetworkError')
+  if (error instanceof ApiError) {
+    if (error.status === 401) return t('downloadSessionExpired')
+    if (error.message === DRIVE_REAUTHORIZATION_MESSAGE) return t('downloadFailure_authorization')
+    if (
+      error.problemType === 'downloader-offline' ||
+      (error.problemType === 'download-conflict' &&
+        error.message === 'No download node is online to take this download.')
+    )
+      return t('downloadNodeOffline')
+    if (error.problemType === 'downloader-unavailable') return t('downloadNodeUnavailable')
+    if (error.problemType === 'invalid-resource-ref' || (error.status === 404 && error.message === 'Torrent not found'))
+      return t('downloadReleaseExpired')
+  }
   if (error instanceof ApiError && error.problemType === 'downloader-not-set-up') return t('downloaderMissingTitle')
   if (error instanceof ApiError && error.problemType === 'storage-full') {
     const problem = error.problem as
