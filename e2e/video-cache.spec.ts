@@ -30,9 +30,19 @@ async function withCache(
     file: Buffer
     deny: (value: boolean) => void
     changeVersion: () => void
+    heads: () => number
+    starts: number[]
   }) => Promise<void>,
+  large = false,
 ) {
-  const file = fixture()
+  const file = large ? Buffer.alloc(20 * 1024 * 1024 + 319) : fixture()
+  if (large) {
+    for (let i = 0; i < file.length; i++) file[i] = i % 251
+    file.writeUInt32BE(5500000, 0)
+    file.write('moov', 4)
+  }
+  let heads = 0
+  const starts: number[] = []
   let tag = '"v1"'
   let hits = 0
   let denied = false
@@ -40,6 +50,15 @@ async function withCache(
     readFileSync('public/airtrove-video-sw.js', 'utf8') +
     `
   self.addEventListener('message',event=>{
+    if (event.data?.testRange) {
+      const {testRange, start} = event.data
+      event.waitUntil((async () => {
+        const request = new Request(new URL(testRange, location.origin), {headers:{Range:'bytes='+start+'-'}})
+        const response = await media(request, event.source.id)
+        const data = new Uint8Array(await response.arrayBuffer())
+        event.ports[0].postMessage({length:data.length, valid:data.every((v,i)=> i+start<8 || v===(i+start)%251)})
+      })())
+    }
     if(event.data==='simulate-full-disk'){
       navigator.storage.estimate=async()=>({quota:8*1024*1024,usage:8*1024*1024})
     }
@@ -62,22 +81,27 @@ async function withCache(
       return
     }
     res.setHeader('X-Airtrove-Video', 'sg-vps')
-    res.setHeader('Content-Type', req.headers['x-airtrove-resume'] ? 'video/mp4' : 'audio/wav')
+    res.setHeader('Content-Type', large || req.headers['x-airtrove-resume'] ? 'video/mp4' : 'audio/wav')
     res.setHeader('Accept-Ranges', 'bytes')
     res.setHeader('ETag', tag)
     res.setHeader('Cache-Control', 'private, no-store')
     if (req.method === 'HEAD') {
+      heads++
       res.setHeader('Content-Length', file.length)
-      res.end()
+      if (large) setTimeout(() => res.end(), 100)
+      else res.end()
       return
     }
     hits++
     const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '')
     const lo = Number(range?.[1] ?? 0)
+    starts.push(lo)
     const hi = Number(range?.[2] || file.length - 1)
     if (range) res.setHeader('Content-Range', `bytes ${lo}-${hi}/${file.length}`)
     res.setHeader('Content-Length', hi - lo + 1)
-    res.writeHead(range ? 206 : 200).end(file.subarray(lo, hi + 1))
+    res.writeHead(range ? 206 : 200)
+    if (large && !lo) setTimeout(() => res.end(file.subarray(lo, hi + 1)), 300)
+    else res.end(file.subarray(lo, hi + 1))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   try {
@@ -141,6 +165,8 @@ async function withCache(
       address,
       load,
       hits: () => hits,
+      heads: () => heads,
+      starts,
       file,
       deny: (value) => {
         denied = value
@@ -154,6 +180,37 @@ async function withCache(
     server.close()
   }
 }
+
+test('SG shares active checks and hands warm blocks to ordered playback [spec: playback/sg-warmup]', async ({
+  page,
+}) => {
+  await withCache(
+    page,
+    async ({ address, heads, starts, file }) => {
+      const result = await page.evaluate(async (url) => {
+        const sw = navigator.serviceWorker.controller!
+        sw.postMessage({ type: 'airtrove-reserve', reserve: 'low' })
+        const warm = () =>
+          fetch(url, { method: 'HEAD', redirect: 'error', credentials: 'omit', headers: { 'X-Airtrove-Resume': '0' } })
+        await Promise.all([warm(), warm()])
+        const read = (start: number) =>
+          new Promise((resolve) => {
+            const c = new MessageChannel()
+            c.port1.onmessage = (e) => resolve(e.data)
+            sw.postMessage({ testRange: url, start }, [c.port2])
+          })
+        return [await read(0), await read(7312345)]
+      }, address())
+      expect(result).toEqual([
+        { length: file.length, valid: true },
+        { length: file.length - 7312345, valid: true },
+      ])
+      expect(heads()).toBe(3)
+      expect(starts).toEqual([0, 4 * 1024 * 1024, 7 * 1024 * 1024, 15 * 1024 * 1024])
+    },
+    true,
+  )
+})
 
 test('SG warmup respects disabled caching and supplies unmetered startup blocks [spec: playback/sg-warmup]', async ({
   page,

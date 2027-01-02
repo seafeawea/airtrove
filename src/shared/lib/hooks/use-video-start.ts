@@ -9,7 +9,7 @@ import { episodePlay } from '@/shared/lib/episode-play'
 import { inJellyfinDesktop } from '@/shared/lib/jellyfin-desktop'
 import { queryKeys } from '@/shared/lib/query-keys'
 import { titleAction } from '@/shared/lib/title-action'
-import { bestRoute, compareRoutes, routePreference } from '@/shared/lib/video-route'
+import { compareRoutes, routePreference } from '@/shared/lib/video-route'
 
 export const preparedKey = (userId: string, fileId: string) => ['prepared-sg', userId, fileId] as const
 function mayWarm() {
@@ -75,8 +75,7 @@ export function useVideoIntent(target: ContinueWatchingItem | string, position =
       },
     })
     if (!url || !mayWarm() || mode !== routePreference(user.id)) return
-    if (mode === 'auto') await compareRoutes(user.id, fileId, url)
-    if (!mayWarm() || mode !== routePreference(user.id) || (mode === 'auto' && bestRoute(user.id) !== 'sg')) return
+    if (mode === 'auto') void compareRoutes(user.id, fileId, url)
     const at =
       typeof target === 'string'
         ? latest.current.target === target

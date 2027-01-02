@@ -276,6 +276,15 @@ function PlayerSurface({
   const time = usePlayer((state) => state.currentTime)
   const mediaDuration = usePlayer((state) => state.duration)
   const bufferedRanges = usePlayer((state) => state.buffered)
+  const ahead = bufferedAhead(bufferedRanges, time)
+  const reserve = paused ? 'paused' : waiting || ahead < 15 ? 'low' : ahead < 60 ? 'normal' : 'full'
+  useEffect(() => {
+    if (!line || mpv || hls) return
+    const publish = () => navigator.serviceWorker?.controller?.postMessage({ type: 'airtrove-reserve', reserve })
+    publish()
+    const timer = setInterval(publish, 5000)
+    return () => clearInterval(timer)
+  }, [line, mpv, hls, reserve])
   const volume = usePlayer((state) => state.volume)
   const muted = usePlayer((state) => state.muted)
   const fullscreen = usePlayer((state) => state.isFullscreen)
@@ -1061,6 +1070,7 @@ function PlayerSurface({
           onCanPlay={() => startup?.('canplay')}
           onPlaying={() => {
             startup?.('playing')
+            if (!line) navigator.serviceWorker?.controller?.postMessage({ type: 'airtrove-direct' })
             if (canRelay && startedAt.current !== null)
               recordRoute(user.id, line, performance.now() - startedAt.current)
             startedAt.current = null
@@ -1194,7 +1204,7 @@ function PlayerSurface({
             ) : (
               <span />
             )}
-            {!mpv && !failed && <StreamStats stats={stats} ahead={bufferedAhead(bufferedRanges, time)} />}
+            {!mpv && !failed && <StreamStats stats={stats} ahead={ahead} />}
           </div>
           {fellBack && (
             <p role="status" className="text-xs text-amber-300">
@@ -1328,7 +1338,7 @@ function PlayerSurface({
       {statsOpen && !mpv && !panel ? (
         <PlaybackStats
           stats={stats}
-          ahead={bufferedAhead(bufferedRanges, time)}
+          ahead={ahead}
           route={
             hls
               ? 'HLS'
