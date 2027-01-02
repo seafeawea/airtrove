@@ -45,6 +45,34 @@ async function derivedAuthSecret(testEnv: RawEnv, origin: string): Promise<strin
 }
 
 describe('Admin › Instance', () => {
+  it('keeps proxy resources and OneDrive redirects on the initiating site [spec: instance/site-origin-changed]', async () => {
+    const origin = 'https://airtrove.xzszqgjs.workers.dev'
+    const testEnv = rawEnv({ PUBLIC_APP_ORIGIN: origin })
+    const cookie = await adminCookie(await derivedAuthSecret(testEnv, origin))
+    for (const host of ['movie.seafeawea.party', 'test2.seafeawea.party']) {
+      const headers = { 'X-Forwarded-Host': host, 'content-type': 'application/json' }
+      const root = await call(testEnv, origin, '/api', cookie, { headers })
+      expect(await root.json()).toMatchObject({
+        resource: `https://${host}/api`,
+        openapi: 'https://movie.seafeawea.party/api/openapi.json',
+      })
+      const response = await call(testEnv, origin, '/api/onedrive-authorizations', cookie, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ clientId: 'test-client' }),
+      })
+      expect(response.status).toBe(201)
+      const { authorizationUrl } = await response.json<{ authorizationUrl: string }>()
+      expect(new URL(authorizationUrl).searchParams.get('redirect_uri')).toBe(
+        `https://${host}/api/storages/onedrive/callback`,
+      )
+      const addon = await call(testEnv, origin, '/api/stremio-addon', cookie, { headers })
+      expect(new URL((await addon.json<{ manifestUrl: string }>()).manifestUrl).origin).toBe(
+        'https://movie.seafeawea.party',
+      )
+    }
+  })
+
   it('allows exact login origins and revokes them when cleared', async () => {
     const main = 'https://app.test'
     const alias = 'https://movie.app.test'

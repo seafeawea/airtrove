@@ -1,4 +1,4 @@
-import { readResourceConfig } from '@server/config'
+import { storageOrigin } from '@server/config'
 import type { Env } from '@server/env'
 import {
   isAdministrator,
@@ -418,7 +418,7 @@ function registerStorageRoutes(routes: Hono<StorageEnv>) {
     if (body === INVALID_JSON) return problem(c, 400, 'invalid-json', 'Request body must be valid JSON')
     const parsed = googleDriveAuthorizationSchema.safeParse(body)
     if (!parsed.success) return validationProblem(c, parsed.error, 'body')
-    const { appOrigin } = readResourceConfig(c.env)
+    const appOrigin = storageOrigin(c.env, c.req.url)
     const started = await startGoogleDriveAuthorization(c.get('deps'), credentialsSecret(c), {
       clientId: parsed.data.clientId,
       clientSecret: parsed.data.clientSecret,
@@ -437,7 +437,7 @@ function registerStorageRoutes(routes: Hono<StorageEnv>) {
   })
 
   routes.get('/storages/google-drive/callback', requireAdminMiddleware, async (c) => {
-    const { appOrigin } = readResourceConfig(c.env)
+    const appOrigin = storageOrigin(c.env, c.req.url)
     const transaction = getCookie(c, GOOGLE_DRIVE_AUTHORIZATION_COOKIE)
     deleteCookie(c, GOOGLE_DRIVE_AUTHORIZATION_COOKIE, { path: GOOGLE_DRIVE_COOKIE_PATH })
     try {
@@ -466,7 +466,7 @@ function registerStorageRoutes(routes: Hono<StorageEnv>) {
     if (body === INVALID_JSON) return problem(c, 400, 'invalid-json', 'Request body must be valid JSON')
     const parsed = oneDriveAuthorizationSchema.safeParse(body)
     if (!parsed.success) return validationProblem(c, parsed.error, 'body')
-    const { appOrigin } = readResourceConfig(c.env)
+    const appOrigin = storageOrigin(c.env, c.req.url)
     const started = await startOneDriveAuthorization(c.get('deps'), credentialsSecret(c), {
       tenantId: parsed.data.tenantId?.trim() || ONEDRIVE_DEFAULT_TENANT_ID,
       clientId: parsed.data.clientId,
@@ -486,7 +486,7 @@ function registerStorageRoutes(routes: Hono<StorageEnv>) {
   })
 
   routes.get('/storages/onedrive/callback', requireAdminMiddleware, async (c) => {
-    const { appOrigin } = readResourceConfig(c.env)
+    const appOrigin = storageOrigin(c.env, c.req.url)
     const transaction = getCookie(c, ONEDRIVE_AUTHORIZATION_COOKIE)
     deleteCookie(c, ONEDRIVE_AUTHORIZATION_COOKIE, { path: ONEDRIVE_COOKIE_PATH })
     try {
@@ -515,7 +515,7 @@ function registerStorageRoutes(routes: Hono<StorageEnv>) {
     if (body === INVALID_JSON) return problem(c, 400, 'invalid-json', 'Request body must be valid JSON')
     const parsed = aliyunDriveAuthorizationSchema.safeParse(body)
     if (!parsed.success) return validationProblem(c, parsed.error, 'body')
-    const { appOrigin } = readResourceConfig(c.env)
+    const appOrigin = storageOrigin(c.env, c.req.url)
     const started = await startAliyunDriveAuthorization(c.get('deps'), credentialsSecret(c), {
       client: parsed.data,
       redirectUri: aliyunDriveRedirectUri(appOrigin),
@@ -550,7 +550,7 @@ function registerStorageRoutes(routes: Hono<StorageEnv>) {
       await beginDriveSignIn(c.get('deps'), credentialsSecret(c), {
         ...parsed.data,
         ...(parsed.data.kind === 'mobile'
-          ? { redirectUri: new URL('/admin/storages', readResourceConfig(c.env).appOrigin).href }
+          ? { redirectUri: new URL('/admin/storages', storageOrigin(c.env, c.req.url)).href }
           : {}),
       }),
       201,
@@ -614,7 +614,7 @@ function registerStorageRoutes(routes: Hono<StorageEnv>) {
   })
 
   routes.get('/storages/aliyundrive/callback', requireAdminMiddleware, async (c) => {
-    const { appOrigin } = readResourceConfig(c.env)
+    const appOrigin = storageOrigin(c.env, c.req.url)
     const transaction = getCookie(c, ALIYUNDRIVE_AUTHORIZATION_COOKIE)
     deleteCookie(c, ALIYUNDRIVE_AUTHORIZATION_COOKIE, { path: ALIYUNDRIVE_COOKIE_PATH })
     try {
@@ -639,7 +639,7 @@ function registerStorageRoutes(routes: Hono<StorageEnv>) {
   })
 
   routes.get('/zpan-authorization', requireAdminMiddleware, async (c) => {
-    const { appOrigin } = readResourceConfig(c.env)
+    const appOrigin = storageOrigin(c.env, c.req.url)
     try {
       const started = await startZpanAuthorization(c.get('deps'), credentialsSecret(c), {
         endpoint: c.req.query('endpoint') ?? '',
@@ -659,7 +659,7 @@ function registerStorageRoutes(routes: Hono<StorageEnv>) {
   })
 
   routes.get('/storages/zpan/callback', requireAdminMiddleware, async (c) => {
-    const { appOrigin } = readResourceConfig(c.env)
+    const appOrigin = storageOrigin(c.env, c.req.url)
     const transaction = getCookie(c, ZPAN_AUTHORIZATION_COOKIE)
     deleteCookie(c, ZPAN_AUTHORIZATION_COOKIE, { path: ZPAN_COOKIE_PATH })
     try {
@@ -807,7 +807,7 @@ function registerStorageRoutes(routes: Hono<StorageEnv>) {
       }
       throw error
     }
-    c.header('Location', `${readResourceConfig(c.env).appOrigin}/api/storages/${item.id}`)
+    c.header('Location', `${storageOrigin(c.env, c.req.url)}/api/storages/${item.id}`)
     c.header('ETag', storageEtag(item))
     c.header('Cache-Control', 'no-transform')
     if (prefersMinimal(c)) {

@@ -1,5 +1,5 @@
 import { zValidator } from '@hono/zod-validator'
-import { readConfig } from '@server/config'
+import { readConfig, sharingOrigin } from '@server/config'
 import { problem } from '@server/kernel/http'
 import { Hono } from 'hono'
 import { z } from 'zod'
@@ -40,7 +40,7 @@ invitationRoutes.post('/invitations', zValidator('json', invitationInputSchema),
       deps,
       { id: principal.userId, name: c.get('user').name },
       c.req.valid('json'),
-      readConfig(c.env).appOrigin,
+      sharingOrigin(readConfig(c.env).appOrigin),
       Date.now(),
     )
     c.header('Cache-Control', 'private, no-store')

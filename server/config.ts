@@ -1,5 +1,30 @@
 import type { Env } from './env'
 
+const workerOrigin = 'https://airtrove.xzszqgjs.workers.dev'
+const mainOrigin = 'https://movie.seafeawea.party'
+const testOrigin = 'https://test2.seafeawea.party'
+
+export function publicRequest(request: Request): Request {
+  const url = new URL(request.url)
+  if (url.origin !== workerOrigin) return request
+  const host = request.headers.get('X-Forwarded-Host')
+  if (!host || ![mainOrigin, testOrigin].includes(`https://${host}`)) return request
+  url.host = host
+  return new Request(url.toString(), request)
+}
+
+export function sharingOrigin(origin: string): string {
+  return origin === workerOrigin || origin === testOrigin ? mainOrigin : origin
+}
+
+export function storageOrigin(env: Pick<Env, 'PUBLIC_APP_ORIGIN'>, requestUrl: string): string {
+  const { appOrigin } = readResourceConfig(env)
+  const origin = new URL(requestUrl).origin
+  return [workerOrigin, mainOrigin, testOrigin].includes(appOrigin) && [mainOrigin, testOrigin].includes(origin)
+    ? origin
+    : appOrigin
+}
+
 export interface ResourceConfig {
   appOrigin: string
   appHostname: string
@@ -22,7 +47,7 @@ export function readResourceConfig(env: Pick<Env, 'PUBLIC_APP_ORIGIN'>): Resourc
     )
   }
   const { origin, hostname } = parseOrigin(value, 'PUBLIC_APP_ORIGIN')
-  return { appOrigin: origin, appHostname: hostname, resourceUrl: `${origin}/api` }
+  return { appOrigin: origin, appHostname: hostname, resourceUrl: `${sharingOrigin(origin)}/api` }
 }
 
 export function parseSiteOrigin(value: string): string {

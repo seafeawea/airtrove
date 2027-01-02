@@ -1,5 +1,6 @@
 import { app } from '@server/app'
 import { createDeps, resolveRuntimeEnv } from '@server/composition'
+import { publicRequest } from '@server/config'
 import { DownloaderHub } from '@server/durable-objects/downloader-hub'
 import { DriveRelay } from '@server/durable-objects/drive-relay'
 import { LiveHub } from '@server/durable-objects/live-hub'
@@ -28,12 +29,12 @@ export default {
       url.pathname.startsWith('/auth/') ||
       url.pathname.startsWith('/stremio/')
     ) {
-      return app.fetch(request, await resolveRuntimeEnv(env, url.origin), ctx)
+      return app.fetch(publicRequest(request), await resolveRuntimeEnv(env, url.origin), ctx)
     }
     if (isJellyfinPath(url.pathname)) {
       const web = jellyfinWebResponse(request)
       if (web) return web
-      return jellyfinApp.fetch(request, await resolveRuntimeEnv(env, url.origin), ctx)
+      return jellyfinApp.fetch(publicRequest(request), await resolveRuntimeEnv(env, url.origin), ctx)
     }
 
     return env.ASSETS.fetch(request)

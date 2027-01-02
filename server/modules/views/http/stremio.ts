@@ -1,3 +1,4 @@
+import { sharingOrigin } from '@server/config'
 import { problem } from '@server/kernel/http'
 import { credentialsSecret, respondWithStream, streamError } from '@server/modules/acquisition'
 import { InvalidStremioTicketError, playTicketSecret, verifyStremioTicket } from '@server/modules/library'
@@ -124,7 +125,7 @@ export function registerStremioSettingsRoutes(routes: Hono<ViewsEnv>) {
 }
 
 function install(c: Context<ViewsEnv>, token: string): StremioAddonInstall {
-  const url = new URL(`/stremio/${token}/manifest.json`, c.req.url)
+  const url = new URL(`/stremio/${token}/manifest.json`, sharingOrigin(new URL(c.req.url).origin))
   return { manifestUrl: url.toString(), installUrl: `stremio://${url.host}${url.pathname}` }
 }
 

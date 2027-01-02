@@ -1,4 +1,5 @@
 import { zValidator } from '@hono/zod-validator'
+import { sharingOrigin } from '@server/config'
 import type { Env } from '@server/env'
 import { pageRepresentation, problem, requireAdminMiddleware, setPageLinks } from '@server/kernel/http'
 import {
@@ -161,7 +162,7 @@ export function registerMediaFileRoutes(routes: Hono<LibraryEnv>) {
     const address = await issuePlayAddress(c.get('deps'), playTicketSecret(c), {
       userId: c.get('principal').userId,
       fileId: params.data.fileId,
-      playBase: `${new URL(c.req.url).origin}/api/play-addresses`,
+      playBase: `${sharingOrigin(new URL(c.req.url).origin)}/api/play-addresses`,
     })
     c.header('Cache-Control', 'private, no-store')
     c.header('Location', address.url)

@@ -1,11 +1,55 @@
 import type { Env } from '@server/env'
 import { describe, expect, it } from 'vitest'
-import { readConfig } from './config'
+import { publicRequest, readConfig, sharingOrigin, storageOrigin } from './config'
 
 const validEnv = {
   PUBLIC_APP_ORIGIN: 'https://airtrove.example',
   authSecret: 'unit-test-better-auth-secret-0123456789abcdef',
 } as unknown as Env
+
+describe('Singapore reverse proxy', () => {
+  const worker = 'https://airtrove.xzszqgjs.workers.dev'
+  const movie = 'https://movie.seafeawea.party'
+  const test = 'https://test2.seafeawea.party'
+  const env = { ...validEnv, PUBLIC_APP_ORIGIN: worker }
+
+  it.each([movie, test])('keeps authenticated media and callbacks on %s', async (origin) => {
+    const path = '/api/media-files/a%3Ab/content?download=1'
+    const request = publicRequest(
+      new Request(worker + path, {
+        method: 'POST',
+        headers: { 'X-Forwarded-Host': new URL(origin).host, cookie: 'session=test' },
+        body: 'payload',
+      }),
+    )
+    expect(request.url).toBe(origin + path)
+    expect(request.headers.get('cookie')).toBe('session=test')
+    expect(await request.text()).toBe('payload')
+    expect(storageOrigin(env, request.url)).toBe(origin)
+    expect(sharingOrigin(origin)).toBe(movie)
+  })
+
+  it('keeps account identity separate from share and agent URLs', () => {
+    expect(readConfig(env)).toMatchObject({ appOrigin: worker, resourceUrl: `${movie}/api` })
+    expect(sharingOrigin(worker)).toBe(movie)
+    expect(sharingOrigin('https://app.test')).toBe('https://app.test')
+    expect(storageOrigin(validEnv, movie)).toBe(validEnv.PUBLIC_APP_ORIGIN)
+  })
+
+  it.each([
+    'movie.seafeawea.party.example',
+    'movie.seafeawea.party, other.test',
+    'movie.seafeawea.party:8080',
+    'bad.test',
+  ])('ignores untrusted host %s', (host) => {
+    const request = new Request(`${worker}/api/downloads`, { headers: { 'X-Forwarded-Host': host } })
+    expect(publicRequest(request)).toBe(request)
+    const other = new Request('https://app.test/api/downloads', {
+      headers: { 'X-Forwarded-Host': 'movie.seafeawea.party' },
+    })
+    expect(publicRequest(other)).toBe(other)
+  })
+})
 
 describe('readConfig', () => {
   it('reads the account secret and the resource URL', () => {
